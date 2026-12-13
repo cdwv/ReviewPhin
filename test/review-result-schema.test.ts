@@ -65,6 +65,60 @@ describe("current review response schemas", () => {
 });
 
 describe("persisted review result compatibility", () => {
+  it.each([
+    ["merge-request-note", "code-review-comment"],
+    ["code-review-note", "code-review-comment"],
+    ["finding-thread-reply", "finding-discussion-reply"],
+    ["discussion-reply", "discussion-reply"],
+    ["summary-discussion-reply", "summary-discussion-reply"],
+  ])(
+    "reads stored %s targets without accepting them in live responses",
+    (kind, expectedKind) => {
+      const discussion =
+        expectedKind === "code-review-comment"
+          ? {}
+          : { discussionId: "thread-1" };
+      const original = {
+        overview: {
+          summary: "Review complete.",
+          overallSeverity: "low",
+          overallAssessment: "Looks good.",
+          mergeReadiness: {
+            status: "ready",
+            confidence: "high",
+            summary: "Ready.",
+          },
+        },
+        findings: [],
+        priorDispositions: [],
+        replyHandoff: {
+          summary: "Respond to the author.",
+          targets: [
+            {
+              kind,
+              noteId: 42,
+              guidance: "Explain the change.",
+              ...discussion,
+            },
+          ],
+        },
+      };
+      expect(reviewResultSchema.safeParse(original).success).toBe(false);
+      const parsed = parsePersistedReviewResult(JSON.stringify(original));
+      expect(parsed.replyHandoff?.targets).toEqual([
+        {
+          kind: expectedKind,
+          commentId: 42,
+          guidance: "Explain the change.",
+          ...discussion,
+        },
+      ]);
+      expect(parsePersistedReviewResult(JSON.stringify(parsed))).toEqual(
+        parsed,
+      );
+    },
+  );
+
   it("normalizes fields omitted by older stored review results", () => {
     const result = parsePersistedReviewResult(
       JSON.stringify({

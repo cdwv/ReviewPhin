@@ -60,10 +60,38 @@ function normalizeLegacyPersistedReviewResult(value: unknown): unknown {
 }
 
 function normalizeLegacyReplyHandoff(value: unknown): unknown {
-  if (!isRecord(value) || Object.hasOwn(value, "targets")) {
-    return value;
+  if (!isRecord(value)) return value;
+  if (!Object.hasOwn(value, "targets")) return { ...value, targets: [] };
+  if (!Array.isArray(value.targets)) return value;
+  return {
+    ...value,
+    targets: value.targets.map(normalizeLegacyReplyTarget),
+  };
+}
+
+function normalizeLegacyReplyTarget(target: unknown): unknown {
+  if (!isRecord(target) || Object.hasOwn(target, "commentId")) return target;
+  // GitLab-era handoffs used noteId, including for discussion replies.
+  switch (target.kind) {
+    case "merge-request-note":
+    case "code-review-note":
+      return {
+        ...target,
+        kind: "code-review-comment",
+        commentId: target.noteId,
+      };
+    case "finding-thread-reply":
+      return {
+        ...target,
+        kind: "finding-discussion-reply",
+        commentId: target.noteId,
+      };
+    case "discussion-reply":
+    case "summary-discussion-reply":
+      return { ...target, commentId: target.noteId };
+    default:
+      return target;
   }
-  return { ...value, targets: [] };
 }
 
 function normalizeLegacyPriorDispositions(value: unknown): unknown[] {
