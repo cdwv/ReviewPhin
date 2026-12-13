@@ -10,6 +10,7 @@ import type {
   HarnessSession,
   HarnessSessionInput,
 } from "../adapter.js";
+import { legacyOptions } from "./legacy-profile.js";
 import { copilotDefinition, defaultWireApi } from "./definition.js";
 import type { HarnessEvent, HarnessModelConfig } from "../types.js";
 import {
@@ -214,11 +215,7 @@ function buildProviderConfig(
   profile: HarnessModelConfig,
 ): ProviderConfig | undefined {
   const settings = copilotDefinition.profile.schema.parse(
-    profile.harnessOptions ?? {
-      "base-url": profile.providerBaseUrl ?? undefined,
-      "provider-type": profile.providerType ?? undefined,
-      "wire-api": profile.wireApi ?? undefined,
-    },
+    profile.harnessOptions ?? legacyOptions(profile),
   );
   if (!settings["base-url"]) {
     return undefined;

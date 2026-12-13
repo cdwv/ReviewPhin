@@ -32,9 +32,7 @@ describe("metrics CLI", () => {
         unitsPerDisplayUnit: 1000,
       },
     ];
-    const presentation = usagePresentation("fixture.milli", [
-      { usageUnits: units },
-    ]);
+    const presentation = usagePresentation("fixture.milli", units);
     expect(presentation.label).toBe("fixture.credit");
     expect(presentation.format(5250)).toBe("5.25");
     expect(presentation.format(0)).toBe("0");

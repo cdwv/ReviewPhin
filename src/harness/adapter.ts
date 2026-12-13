@@ -1,7 +1,7 @@
-import type { ZodObject } from "zod";
-import type { HarnessOptions, HarnessProfile } from "./profile.js";
 import type { Logger } from "pino";
-import type { AvailableModel } from "../review/model-catalog.js";
+import type { ZodObject } from "zod";
+
+import type { HarnessOptions, HarnessProfile } from "./profile.js";
 import type { VisionLimits } from "./image-input.js";
 import type { ResolvedHarnessTools, HarnessRole } from "./registry.js";
 import type { RepositoryCustomizations } from "./repository-customizations.js";
@@ -15,6 +15,14 @@ import type {
   HarnessRunSpec,
   RepositoryToolId,
 } from "./types.js";
+
+export interface AvailableModel {
+  readonly id: string;
+  readonly name: string;
+  readonly supportedReasoningEfforts: readonly string[];
+  readonly defaultReasoningEffort: string | null;
+  readonly supportsVision: boolean;
+}
 
 export interface HarnessUsageUnit {
   /** Stable storage key. Amounts are kept in this unit without rounding. */

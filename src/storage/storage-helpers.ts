@@ -1,4 +1,4 @@
-import type { ProfileUpdate } from "./model-profile-upsert.js";
+import type { ProfileUpdate } from "../harness/profile.js";
 import { createId } from "../utils/ids.js";
 import type {
   CreateInteractionJobInput,

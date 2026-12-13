@@ -1,14 +1,18 @@
+import { z } from "zod";
+
 import { providerUrlForDisplay } from "../provider-url.js";
 import type { HarnessAdapter, HarnessRegistration } from "../adapter.js";
-import { z } from "zod";
 import type { HarnessProfile } from "../profile.js";
+
 const environment = z.object({
   COPILOT_SDK_LOG_LEVEL: z
     .enum(["none", "error", "warning", "info", "debug", "all"])
     .optional(),
   COPILOT_CLI_PATH: z.string().min(1).optional(),
 });
+
 export const defaultWireApi = "responses";
+
 const schema = z.strictObject({
   "base-url": z
     .url({ protocol: /^https?$/ })
@@ -28,6 +32,7 @@ const schema = z.strictObject({
     .optional()
     .describe("completions|responses"),
 });
+
 export const copilotProfile = {
   schema,
   legacyColumns(options) {

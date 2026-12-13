@@ -1,7 +1,7 @@
 export const SETUP_TIMEOUT_MS = 60_000;
 export const CLEANUP_TIMEOUT_MS = 10_000;
 
-export async function bounded<T>(
+export async function withHarnessTimeout<T>(
   phase: string,
   ms: number,
   action: (signal: AbortSignal) => Promise<T>,

@@ -10,7 +10,9 @@ export function legacyProfileSettings(profile: ProfileFields) {
     : null;
 }
 
-function legacyOptions(profile: Partial<ProfileFields>) {
+export function legacyOptions(
+  profile: Pick<ProfileFields, "providerBaseUrl" | "providerType" | "wireApi">,
+) {
   return {
     ...(profile.providerBaseUrl != null
       ? { "base-url": profile.providerBaseUrl }

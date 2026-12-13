@@ -1,9 +1,9 @@
-import { profileOptions } from "../harness/profile.js";
 import type { Logger } from "pino";
+
+import { providerFields } from "../harness/profile.js";
 import {
   defaultHarnessCatalog,
   ModelProfileConfigurationError,
-  requireHarness,
   resolveProfileHarness,
   type HarnessCatalog,
 } from "../harness/selection.js";
@@ -70,32 +70,11 @@ export async function resolveReviewProviderConfig(input: {
   const defaultProfile = await input.storage.stores.modelProfiles.find({
     isDefault: { eq: true },
   });
-  if (defaultProfile) {
-    return mapResolvedProfile(defaultProfile, "default", catalog);
-  }
-
-  const adapter = requireHarness(
-    catalog.adapters,
-    catalog.defaultHarness,
-    null,
+  return mapResolvedProfile(
+    defaultProfile,
+    defaultProfile ? "default" : "fallback",
+    catalog,
   );
-  return {
-    harness: adapter.id,
-    harnessOptions: profileOptions(null, adapter),
-    harnessSource: "default",
-    modelProfileName: null,
-    selectionSource: "fallback",
-    reviewModel: null,
-    textGenerationModel: null,
-    reviewReasoningEffort: null,
-    textGenerationReasoningEffort: null,
-    routingModel: null,
-    routingReasoningEffort: null,
-    authToken: null,
-    wireApi: null,
-    providerBaseUrl: null,
-    providerType: null,
-  };
 }
 
 export function maskSecret(value: string | null): string | null {
@@ -111,36 +90,39 @@ export function maskSecret(value: string | null): string | null {
 }
 
 function mapResolvedProfile(
-  profile: ModelProfileRecord,
+  profile: ModelProfileRecord | null,
   selectionSource: HarnessModelConfig["selectionSource"],
   catalog: HarnessCatalog,
 ): HarnessModelConfig {
-  const adapter = requireHarness(
-    catalog.adapters,
-    profile.harness ?? catalog.defaultHarness,
-    profile.name,
-  );
-
+  const { adapter, options } = resolveProfileHarness(profile, catalog);
   return {
     harness: adapter.id,
-    harnessOptions: profileOptions(profile, adapter),
-    harnessSource: profile.harness == null ? "default" : "profile",
-    modelProfileName: profile.name,
+    harnessOptions: options,
+    harnessSource: profile?.harness == null ? "default" : "profile",
+    modelProfileName: profile?.name ?? null,
     selectionSource,
-    reviewModel: profile.reviewModel,
-    textGenerationModel: profile.textGenerationModel ?? profile.reviewModel,
-    reviewReasoningEffort: profile.reviewReasoningEffort,
-    textGenerationReasoningEffort: profile.textGenerationReasoningEffort,
-    routingModel:
-      profile.routingModel?.trim() ||
-      profile.textGenerationModel ||
-      profile.reviewModel,
+    ...resolveProfileModels(profile),
+    authToken: profile?.authToken ?? null,
+    ...providerFields(adapter, options),
+  };
+}
+
+// Catalog checks must use the same inherited models and efforts as live runs.
+export function resolveProfileModels(
+  profile: Omit<ModelProfileRecord, "createdAt" | "updatedAt"> | null,
+) {
+  const reviewModel = profile?.reviewModel ?? null;
+  const textGenerationModel = profile?.textGenerationModel ?? reviewModel;
+  const textGenerationReasoningEffort =
+    profile?.textGenerationReasoningEffort ?? null;
+  return {
+    reviewModel,
+    textGenerationModel,
+    reviewReasoningEffort: profile?.reviewReasoningEffort ?? null,
+    textGenerationReasoningEffort,
+    routingModel: profile?.routingModel?.trim() || textGenerationModel,
     routingReasoningEffort:
-      profile.routingReasoningEffort ?? profile.textGenerationReasoningEffort,
-    authToken: profile.authToken,
-    wireApi: profile.wireApi,
-    providerBaseUrl: profile.providerBaseUrl,
-    providerType: profile.providerType,
+      profile?.routingReasoningEffort ?? textGenerationReasoningEffort,
   };
 }
 

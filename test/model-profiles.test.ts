@@ -153,6 +153,27 @@ describe("model profile resolution", () => {
     expect(modelProfiles.find).not.toHaveBeenCalled();
   });
 
+  it("uses the active endpoint for diagnostics when legacy provider columns are stale", async () => {
+    const endpoint = "https://llm.example.com/v1?route=private-value";
+    const profile = createProfile("team", {
+      providerBaseUrl: "https://old.example.com",
+      providerType: "openai",
+      harnessConfigJson: JSON.stringify({
+        harness: "copilot",
+        options: { "base-url": endpoint, "provider-type": "azure" },
+      }),
+    });
+    const modelProfiles = { get: async () => profile, find: async () => null };
+    const resolved = await resolveReviewProviderConfig({
+      storage: { stores: { modelProfiles } },
+      tenant,
+      codeReview: { description: "" },
+    });
+    expect(resolved.providerBaseUrl).toBe(endpoint);
+    expect(resolved.providerType).toBe("azure");
+    expect(resolved.harnessOptions?.["base-url"]).toBe(endpoint);
+  });
+
   it("leaves an omitted wire API for the harness to default", async () => {
     const resolved = await resolveReviewProviderConfig({
       storage: {

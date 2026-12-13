@@ -1,10 +1,13 @@
+import { z } from "zod";
+
+import type {
+  ModelProfileRecord,
+  UpsertModelProfileInput,
+} from "../storage/contract/index.js";
 import {
   legacyProfileSettings,
   legacyProfilePatch,
 } from "./copilot/legacy-profile.js";
-export { legacyProfilePatch };
-import { z } from "zod";
-import type { ModelProfileRecord } from "../storage/contract/index.js";
 
 export type HarnessOptions = Readonly<
   Record<string, string | number | boolean>
@@ -51,7 +54,7 @@ const envelopeSchema = z.strictObject({
   options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
 });
 
-export function storedSettings(profile: ProfileFields) {
+function readStoredSettings(profile: ProfileFields) {
   if (profile.harnessConfigJson != null) {
     try {
       return envelopeSchema.parse(JSON.parse(profile.harnessConfigJson));
@@ -64,11 +67,24 @@ export function storedSettings(profile: ProfileFields) {
   return legacyProfileSettings(profile);
 }
 
+export type ProfileAdapter = { id: string; profile: HarnessProfile };
+
 export function profileOptions(
   profile: ProfileFields | null,
-  adapter: { id: string; profile: HarnessProfile },
+  adapter: ProfileAdapter,
 ): HarnessOptions {
-  const settings = profile && storedSettings(profile);
+  return validateHarnessOptions(
+    profile,
+    adapter,
+    profile && readStoredSettings(profile),
+  );
+}
+
+function validateHarnessOptions(
+  profile: ProfileFields | null,
+  adapter: ProfileAdapter,
+  settings: { harness: string; options: HarnessOptions } | null,
+): HarnessOptions {
   const error = (reason: string) =>
     new ModelProfileConfigurationError(
       `${profile ? `Model profile "${profile.name}"` : "Default configuration"} cannot use harness "${adapter.id}": ${reason}`,
@@ -103,28 +119,97 @@ export function profileOptions(
   return values.data;
 }
 
-export const sharedProfileFields = [
-  "harness",
-  "auth-token",
-  "review-model",
-  "text-generation-model",
-  "routing-model",
-  "routing-reasoning-effort",
-  "review-reasoning-effort",
-  "text-generation-reasoning-effort",
-];
-export const profileGlobalFlags = [
-  "help",
-  "json",
-  "output",
-  "sqlite-database-path",
-  "storage-provider-module",
-];
-export const profileAddFlags = [
-  ...sharedProfileFields,
-  ...sharedProfileFields.map((key) => "clear-" + key),
-  "name",
-  "default",
-  "ignore-missing-model",
-  "clear-harness-options",
-];
+export type ProfileUpdate = Omit<
+  UpsertModelProfileInput,
+  "harnessConfigJson"
+> & {
+  harnessOptions?: Record<string, string | boolean | number | null>;
+  clearHarnessOptions?: boolean;
+};
+
+// The validated options are authoritative when a storage adapter also supplies
+// older provider columns. Redaction must use the endpoint the harness will call.
+export function providerFields(
+  adapter: ProfileAdapter,
+  options: HarnessOptions,
+) {
+  return (
+    adapter.profile.legacyColumns?.(options) ?? {
+      providerBaseUrl: null,
+      providerType: null,
+      wireApi: null,
+    }
+  );
+}
+
+export function resolveHarnessSettings(
+  existing: ProfileFields | null,
+  resolved: ProfileFields,
+  input: ProfileUpdate,
+  adapter: ProfileAdapter,
+) {
+  const id = adapter.id;
+  const reset =
+    input.clearHarnessOptions &&
+    (!existing?.authToken || input.authToken !== undefined);
+  const old = !reset && existing ? readStoredSettings(existing) : null;
+  const patch: Record<string, string | number | boolean | null> = {
+    ...input.harnessOptions,
+    ...legacyProfilePatch(input),
+  };
+  const options: Record<string, string | number | boolean> =
+    input.clearHarnessOptions ? {} : { ...old?.options };
+  for (const [key, value] of Object.entries(patch)) {
+    if (!Object.hasOwn(adapter.profile.schema.shape, key))
+      throw new ModelProfileConfigurationError(
+        "Unsupported harness option --" + key,
+      );
+    if (value !== null) options[key] = value;
+    else {
+      delete options[key];
+      for (const field of adapter.profile.clears?.[key] ?? []) {
+        if (patch[field] != null)
+          throw new ModelProfileConfigurationError(
+            `Cannot combine --clear-${key} with --${field}`,
+          );
+        delete options[field];
+      }
+    }
+  }
+  if (
+    old &&
+    old.harness !== id &&
+    !input.clearHarnessOptions &&
+    Object.keys(old.options).length
+  ) {
+    throw new ModelProfileConfigurationError(
+      `Model profile "${input.name}" cannot use harness "${id}": settings belong to another harness. Use --clear-harness-options.`,
+    );
+  }
+  const parsed = validateHarnessOptions(resolved, adapter, {
+    harness: id,
+    options,
+  });
+  const scope =
+    adapter.profile.credentialScope ??
+    ((values: HarnessOptions) =>
+      JSON.stringify(
+        Object.entries(values).sort(([a], [b]) => a.localeCompare(b)),
+      ));
+  if (
+    existing?.authToken &&
+    input.authToken === undefined &&
+    (old?.harness !== id || scope(old.options) !== scope(parsed))
+  ) {
+    throw new ModelProfileConfigurationError(
+      "Changing the harness or credential destination requires --auth-token or --clear-auth-token",
+    );
+  }
+  return {
+    ...providerFields(adapter, parsed),
+    harnessConfigJson:
+      resolved.authToken || Object.keys(parsed).length
+        ? JSON.stringify({ harness: id, options: parsed })
+        : null,
+  };
+}

@@ -2,18 +2,18 @@ import {
   ModelProfileConfigurationError,
   profileOptions,
   type ProfileFields,
+  type ProfileAdapter,
 } from "./profile.js";
-import type { HarnessAdapter } from "./adapter.js";
+
 export { ModelProfileConfigurationError };
 export { defaultHarnessCatalog } from "./index.js";
 
-type Definition = Pick<HarnessAdapter, "id" | "profile">;
-export interface HarnessCatalog<T extends Definition = Definition> {
+export interface HarnessCatalog<T extends ProfileAdapter = ProfileAdapter> {
   readonly defaultHarness: string;
   readonly adapters: readonly T[];
 }
 
-export function requireHarness<T extends Definition>(
+export function requireHarness<T extends ProfileAdapter>(
   adapters: readonly T[],
   id: string,
   profileName: string | null,
@@ -30,12 +30,11 @@ export function requireHarness<T extends Definition>(
   return adapter;
 }
 
-export function resolveProfileHarness<T extends Definition>(
-  profile: ProfileFields,
+export function resolveProfileHarness<T extends ProfileAdapter>(
+  profile: ProfileFields | null,
   catalog: HarnessCatalog<T>,
-): T {
-  const id = profile.harness ?? catalog.defaultHarness;
-  const adapter = requireHarness(catalog.adapters, id, profile.name);
-  profileOptions(profile, adapter);
-  return adapter;
+) {
+  const id = profile?.harness ?? catalog.defaultHarness;
+  const adapter = requireHarness(catalog.adapters, id, profile?.name ?? null);
+  return { adapter, options: profileOptions(profile, adapter) };
 }

@@ -3,7 +3,7 @@ import { relative, resolve } from "node:path";
 
 import { glob } from "glob";
 
-import type { HarnessAdapter, HarnessDefinition } from "./harness/adapter.js";
+import type { HarnessAdapter, HarnessUsageUnit } from "./harness/adapter.js";
 import {
   summarizeHarnessSession,
   toStoredSessionMetrics,
@@ -329,11 +329,9 @@ function inferLegacySessionType(path: string): string {
 
 export function usagePresentation(
   unit: string | null,
-  adapters: readonly Pick<HarnessDefinition, "usageUnits">[],
+  units: readonly HarnessUsageUnit[],
 ) {
-  const definition = adapters
-    .flatMap((adapter) => adapter.usageUnits)
-    .find((candidate) => candidate.id === unit);
+  const definition = units.find((candidate) => candidate.id === unit);
   const scale = definition?.unitsPerDisplayUnit ?? 1;
   return {
     label: definition?.displayUnit ?? unit ?? "usage not reported",
@@ -367,13 +365,7 @@ function buildUnitGroups(
   }
   return [...groups.values()]
     .map((values) =>
-      buildUnitGroup(
-        values[0]!.usageUnit,
-        values,
-        runById,
-        tenantById,
-        connectionById,
-      ),
+      buildUnitGroup(values, runById, tenantById, connectionById),
     )
     .sort(
       (a, b) =>
@@ -387,12 +379,12 @@ function buildUnitGroups(
 }
 
 function buildUnitGroup(
-  unit: string | null,
   metrics: InteractionRunMetricsRecord[],
   runById: Map<string, InteractionRunRecord>,
   tenantById: Map<string, TenantRecord>,
   connectionById: Map<string, PlatformConnectionRecord>,
 ): MetricsUnitGroup {
+  const { harness, usageUnit: unit } = metrics[0]!;
   const groupedRuns = new Map<string, InteractionRunMetricsRecord[]>();
   for (const metric of metrics) {
     const values = groupedRuns.get(metric.interactionRunId) ?? [];
@@ -422,7 +414,7 @@ function buildUnitGroup(
     .sort((left, right) => left.startedAt.localeCompare(right.startedAt));
 
   return {
-    harness: metrics[0]!.harness,
+    harness,
     unit,
     runs,
     summary: buildSummary(runs),

@@ -1,5 +1,3 @@
-import { providerUrlRedactor, redactProviderError } from "./provider-url.js";
-import { bounded, SETUP_TIMEOUT_MS, CLEANUP_TIMEOUT_MS } from "./deadlines.js";
 import { join } from "node:path";
 
 import type { Logger } from "pino";
@@ -7,6 +5,12 @@ import type { Logger } from "pino";
 import { ProjectMemoryConsolidator } from "../memory/consolidator.js";
 import { ProjectMemoryService } from "../memory/service.js";
 import { createId } from "../utils/ids.js";
+import { providerUrlRedactor, redactProviderError } from "./provider-url.js";
+import {
+  withHarnessTimeout,
+  SETUP_TIMEOUT_MS,
+  CLEANUP_TIMEOUT_MS,
+} from "./deadlines.js";
 import type { HarnessAdapter, HarnessSession } from "./adapter.js";
 import {
   attachmentRequiresVision,
@@ -112,7 +116,6 @@ export class HarnessSessionRuntime {
     const memoryService = this.resolveMemoryService(spec);
 
     let caughtError: unknown = null;
-    const { events } = runLog.metricsInput;
     let harnessSessionKey: string | null = null;
 
     try {
@@ -140,7 +143,7 @@ export class HarnessSessionRuntime {
           gitReadonly: spec.gitReadonly,
         },
       );
-      const session = await bounded(
+      const session = await withHarnessTimeout(
         "setup",
         SETUP_TIMEOUT_MS,
         async (signal) => {
@@ -171,89 +174,7 @@ export class HarnessSessionRuntime {
       harnessSessionKey = session.sessionKey;
       runLog.setSessionId(session.sessionKey);
       try {
-        const preparedInput = await this.preparePromptInput(
-          session,
-          spec,
-          adapter.displayName,
-        );
-        const timeoutMs = spec.timeoutMs ?? this.timeoutMs;
-        const deadline = spec.overallTimeoutMs
-          ? Date.now() + spec.overallTimeoutMs
-          : null;
-        const maximumAttempts = spec.responseFormat
-          ? STRUCTURED_OUTPUT_CORRECTION_LIMIT + 1
-          : 1;
-        let prompt = preparedInput.prompt;
-
-        for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
-          const startedAt = Date.now();
-          const deadlineAt = Math.min(
-            startedAt + timeoutMs,
-            deadline ?? Infinity,
-          );
-          if (startedAt >= deadlineAt)
-            throw new Error("Harness session deadline exceeded");
-          const eventStartIndex = events.length;
-          const response = await bounded(
-            "session",
-            deadlineAt - startedAt,
-            () =>
-              session.send({
-                prompt,
-                deadlineAt,
-                ...(attempt === 1 && preparedInput.attachments?.length
-                  ? { attachments: preparedInput.attachments }
-                  : {}),
-              }),
-          );
-          runLog.setResponse(response);
-          const structuredResponse = parseHarnessStructuredResponse(
-            response?.content,
-            spec.responseFormat,
-          );
-
-          if (!spec.responseFormat) {
-            return {
-              response,
-              events,
-            };
-          }
-
-          runLog.appendStructuredOutputAttempt({
-            attempt,
-            correctionAttempt: attempt - 1,
-            durationMs: Date.now() - startedAt,
-            response,
-            parseError: structuredResponse.parseError,
-            modelUsage:
-              adapter.summarizeAttemptUsage?.(events.slice(eventStartIndex)) ??
-              [],
-          });
-
-          if (structuredResponse.parsed !== undefined) {
-            return {
-              response,
-              events,
-              parsed: structuredResponse.parsed,
-            };
-          }
-
-          const parseError = structuredResponse.parseError;
-          if (!parseError) {
-            throw new Error(
-              "Harness structured output validation returned no result",
-            );
-          }
-          if (attempt === maximumAttempts) {
-            throw new HarnessStructuredOutputError(parseError);
-          }
-
-          prompt = buildStructuredOutputCorrectionPrompt(parseError, attempt);
-        }
-
-        throw new Error(
-          "Harness structured output recovery ended unexpectedly",
-        );
+        return await this.sendPrompt(session, spec, adapter, runLog);
       } finally {
         await this.closeSession(session, redact);
       }
@@ -284,7 +205,9 @@ export class HarnessSessionRuntime {
       }
       if (adapter.summarizeEvidence) {
         try {
-          runLog.setEvidence(adapter.summarizeEvidence(events));
+          runLog.setEvidence(
+            adapter.summarizeEvidence(runLog.metricsInput.events),
+          );
         } catch (err) {
           this.logger.warn({ err }, "Could not summarize harness evidence");
         }
@@ -299,12 +222,92 @@ export class HarnessSessionRuntime {
     }
   }
 
+  private async sendPrompt<TParsed>(
+    session: HarnessSession,
+    spec: HarnessRunSpec<TParsed>,
+    adapter: HarnessAdapter,
+    runLog: HarnessRunLog,
+  ): Promise<HarnessRunResult<TParsed>> {
+    const { events } = runLog.metricsInput;
+    const preparedInput = await this.preparePromptInput(
+      session,
+      spec,
+      adapter.displayName,
+    );
+    const timeoutMs = spec.timeoutMs ?? this.timeoutMs;
+    const deadline = spec.overallTimeoutMs
+      ? Date.now() + spec.overallTimeoutMs
+      : null;
+    const maximumAttempts = spec.responseFormat
+      ? STRUCTURED_OUTPUT_CORRECTION_LIMIT + 1
+      : 1;
+    let prompt = preparedInput.prompt;
+
+    for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
+      const startedAt = Date.now();
+      const deadlineAt = Math.min(startedAt + timeoutMs, deadline ?? Infinity);
+      if (startedAt >= deadlineAt)
+        throw new Error("Harness session deadline exceeded");
+      const eventStartIndex = events.length;
+      const response = await withHarnessTimeout(
+        "session",
+        deadlineAt - startedAt,
+        () =>
+          session.send({
+            prompt,
+            deadlineAt,
+            ...(attempt === 1 && preparedInput.attachments?.length
+              ? { attachments: preparedInput.attachments }
+              : {}),
+          }),
+      );
+      runLog.setResponse(response);
+      if (!spec.responseFormat) return { response, events };
+
+      const structuredResponse = parseHarnessStructuredResponse(
+        response?.content,
+        spec.responseFormat,
+      );
+      runLog.appendStructuredOutputAttempt({
+        attempt,
+        correctionAttempt: attempt - 1,
+        durationMs: Date.now() - startedAt,
+        response,
+        parseError: structuredResponse.parseError,
+        modelUsage:
+          adapter.summarizeAttemptUsage?.(events.slice(eventStartIndex)) ?? [],
+      });
+
+      if (structuredResponse.parsed !== undefined) {
+        return {
+          response,
+          events,
+          parsed: structuredResponse.parsed,
+        };
+      }
+
+      const parseError = structuredResponse.parseError;
+      if (!parseError) {
+        throw new Error(
+          "Harness structured output validation returned no result",
+        );
+      }
+      if (attempt === maximumAttempts) {
+        throw new HarnessStructuredOutputError(parseError);
+      }
+
+      prompt = buildStructuredOutputCorrectionPrompt(parseError, attempt);
+    }
+
+    throw new Error("Harness structured output recovery ended unexpectedly");
+  }
+
   private async closeSession(
     session: HarnessSession,
     redact: ReturnType<typeof providerUrlRedactor>,
   ) {
     try {
-      await bounded("cleanup", CLEANUP_TIMEOUT_MS, (signal) =>
+      await withHarnessTimeout("cleanup", CLEANUP_TIMEOUT_MS, (signal) =>
         session.close(signal),
       );
     } catch (err) {
@@ -349,8 +352,10 @@ export class HarnessSessionRuntime {
       attachmentRequiresVision(attachment),
     );
 
-    const vision = await bounded("vision discovery", SETUP_TIMEOUT_MS, () =>
-      session.getVisionSupport(spec.model),
+    const vision = await withHarnessTimeout(
+      "vision discovery",
+      SETUP_TIMEOUT_MS,
+      () => session.getVisionSupport(spec.model),
     );
     if (!vision) return { prompt: spec.prompt, attachments: spec.attachments };
     const selectedModelId = vision.model;

@@ -1,8 +1,8 @@
-import { profileGlobalFlags, profileAddFlags } from "./profile.js";
 import type {
   HarnessDefinition,
   HarnessAdapter,
   HarnessRegistration,
+  HarnessUsageUnit,
 } from "./adapter.js";
 import type { HarnessCatalog } from "./selection.js";
 import type { AppConfig } from "../config.js";
@@ -30,39 +30,22 @@ export function validateHarnesses(entries: readonly HarnessDefinition[]) {
   }
   if (entries.filter((h) => h.acceptsUnmarkedLogs).length > 1)
     throw new Error("Ambiguous unmarked harness logs");
-  const units = new Map<string, string>();
-  const reserved = new Set([
-    ...profileGlobalFlags,
-    ...profileAddFlags,
-    "model-profile",
-    "constructor",
-    "prototype",
-  ]);
+  const units = new Map<string, HarnessUsageUnit>();
   for (const entry of entries) {
-    for (const field of Object.keys(entry.profile.schema.shape)) {
-      if (
-        !/^[a-z][a-z0-9-]*$/.test(field) ||
-        field.startsWith("clear-") ||
-        reserved.has(field) ||
-        reserved.has("clear-" + field)
-      )
-        throw new Error("Invalid or reserved harness flag --" + field);
-    }
     for (const unit of entry.usageUnits) {
-      const shape = JSON.stringify([
-        unit.displayUnit,
-        unit.unitsPerDisplayUnit,
-        !!unit.deprecated,
-      ]);
+      const previous = units.get(unit.id);
       if (
         !unit.id ||
         !unit.displayUnit ||
         !Number.isSafeInteger(unit.unitsPerDisplayUnit) ||
         unit.unitsPerDisplayUnit < 1 ||
-        (units.has(unit.id) && units.get(unit.id) !== shape)
+        (previous &&
+          (previous.displayUnit !== unit.displayUnit ||
+            previous.unitsPerDisplayUnit !== unit.unitsPerDisplayUnit ||
+            !!previous.deprecated !== !!unit.deprecated))
       )
         throw new Error("Invalid or conflicting usage unit " + unit.id);
-      units.set(unit.id, shape);
+      units.set(unit.id, unit);
     }
   }
 }

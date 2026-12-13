@@ -5,6 +5,7 @@ import { z } from "zod";
 import { runCli } from "../src/cli.js";
 import { createStringWriter } from "../src/cli/output.js";
 import { CopilotHarness } from "../src/harness/copilot/copilot-harness.js";
+import { validateProfileOptionNames } from "../src/cli/model-profile-options.js";
 import { validateHarnesses } from "../src/harness/index.js";
 import { resolveProfileHarness } from "../src/harness/selection.js";
 import { loadConfig } from "../src/config.js";
@@ -245,7 +246,7 @@ it("rejects ambiguous registrations and keeps deployment settings outside profil
     "harness-options",
   ]) {
     expect(() =>
-      validateHarnesses([
+      validateProfileOptionNames([
         { ...adapter, profile: { schema: z.object({ [key]: z.string() }) } },
       ]),
     ).toThrow("reserved");

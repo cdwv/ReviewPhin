@@ -5,7 +5,7 @@ import {
   type ModelInfo,
 } from "@github/copilot-sdk";
 
-import type { AvailableModel } from "../../review/model-catalog.js";
+import type { AvailableModel } from "../adapter.js";
 
 export interface ModelCatalogClient {
   start(): Promise<void>;
