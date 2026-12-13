@@ -461,6 +461,8 @@ describe("HarnessSessionRuntime", () => {
         message: "Endpoint " + url,
         other: "https://other.example/?keep=yes",
         request: base + "/responses?route=private-value",
+        path: "https://llm.example.com/team's/v1?route=private-value",
+        query: base + "?route=team'private-value",
       },
     } as unknown as SessionEvent;
     createSessionMock.mockResolvedValueOnce(createSession({ events: [event] }));
@@ -469,13 +471,16 @@ describe("HarnessSessionRuntime", () => {
     const log = () =>
       readFile(join(root, "copilot", "reviewer", "session.json"), "utf8");
     expect(await log()).toContain("Endpoint " + base);
+    expect(await log()).toContain("https://llm.example.com/team's/v1");
     expect(await log()).toContain("https://other.example/?keep=yes");
     expect(await log()).not.toContain("private-value");
     createSessionMock.mockRejectedValueOnce(
-      new Error("Cannot connect to " + url),
+      new Error(
+        "Cannot connect to https://llm.example.com/team's/v1?route=team'private-value",
+      ),
     );
     await expect(runtime.run(spec)).rejects.toThrow(
-      /^Cannot connect to https:\/\/llm\.example\.com\/v1$/,
+      /^Cannot connect to https:\/\/llm\.example\.com\/team's\/v1$/,
     );
     expect(await log()).not.toContain("private-value");
   });

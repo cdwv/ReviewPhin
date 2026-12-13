@@ -24,15 +24,12 @@ export function providerUrlRedactor(value: string | null) {
   // can also occur in unrelated prompts, tool output and code samples.
   return (text: string) => {
     if (!text.includes("?")) return text;
-    return text.replace(
-      /https?:\/\/[^\s"'<>?#]+\?[^\s"'<>]*/gi,
-      (candidate) => {
-        const parsed = URL.parse(candidate);
-        return parsed?.origin === url.origin
-          ? providerUrlForDisplay(candidate)
-          : candidate;
-      },
-    );
+    return text.replace(/https?:\/\/[^\s"<>?#]+\?[^\s"<>]*/gi, (candidate) => {
+      const parsed = URL.parse(candidate);
+      return parsed?.origin === url.origin
+        ? providerUrlForDisplay(candidate)
+        : candidate;
+    });
   };
 }
 
