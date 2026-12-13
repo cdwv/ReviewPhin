@@ -1,3 +1,4 @@
+import { providerUrlForDisplay } from "../provider-url.js";
 import type { HarnessAdapter, HarnessRegistration } from "../adapter.js";
 import { z } from "zod";
 import type { HarnessProfile } from "../profile.js";
@@ -14,7 +15,7 @@ const schema = z.strictObject({
     .refine((value) => {
       const url = URL.parse(value);
       if (!url) return false;
-      return !url.username && !url.password && !url.search && !url.hash;
+      return !url.username && !url.password && !url.hash;
     })
     .optional()
     .describe("url"),
@@ -50,7 +51,13 @@ export const copilotProfile = {
   supportsDiscovery: (options) => !options["base-url"],
   credentialScope: (options) => String(options["base-url"] ?? "native"),
   describe: (options) =>
-    options["base-url"] ? { "wire-api": defaultWireApi, ...options } : {},
+    options["base-url"]
+      ? {
+          "wire-api": defaultWireApi,
+          ...options,
+          "base-url": providerUrlForDisplay(String(options["base-url"])),
+        }
+      : {},
 } satisfies HarnessProfile;
 
 export const copilotCredits = {

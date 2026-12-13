@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -320,6 +320,7 @@ async function setup(
     return storage.stores.interactionJobs.get(jobId);
   };
   return {
+    root,
     storage,
     worker,
     jobId,
@@ -352,6 +353,26 @@ describe("collected request execution with real SQLite", () => {
       );
     },
   );
+  it("keeps the query out of interaction history and application logs", async () => {
+    const test = await setup();
+    const base = "https://gateway.example/v1";
+    await test.storage.upsertModelProfile({
+      name: "custom",
+      providerBaseUrl: base + "?route=internal-value",
+      reviewModel: "fixture",
+      isDefault: true,
+    });
+    expect((await test.process(1))?.status).toBe("completed");
+    const [run] = await listAll(test.storage.stores.interactionRuns);
+    expect(run?.providerBaseUrl).toBe(base);
+    const log = await readFile(
+      join(test.root, "logs", run!.id, "app.ndjson"),
+      "utf8",
+    );
+    expect(log).toContain(base);
+    expect(log).not.toContain("internal-value");
+  });
+
   it("retries failed model classification without running review, memory, or replies", async () => {
     const test = await setup();
     test.route.mockRejectedValueOnce(new Error("Routing models unavailable"));

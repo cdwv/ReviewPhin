@@ -1,3 +1,4 @@
+import { providerUrlForDisplay } from "../harness/provider-url.js";
 import { open } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -1249,7 +1250,11 @@ function projectSafeActivityData(
       .slice(0, 4)
       .map(([key, value]) => [
         key,
-        isSensitiveActivityDataKey(key) ? "[redacted]" : value,
+        isSensitiveActivityDataKey(key)
+          ? "[redacted]"
+          : key === "providerBaseUrl" && typeof value === "string"
+            ? providerUrlForDisplay(value)
+            : value,
       ]),
   ) as Record<string, string | number | boolean | null>;
   return Object.keys(projected).length === 0 ? undefined : projected;

@@ -1,3 +1,4 @@
+import { providerUrlForDisplay } from "../harness/provider-url.js";
 import type { Logger } from "pino";
 
 import type { HarnessSessionRuntime } from "../harness/session.js";
@@ -331,7 +332,7 @@ export class HarnessReviewProviderFactory implements ReviewProviderFactory {
         reviewModel: config.reviewModel,
         textGenerationModel: config.textGenerationModel,
         hasAuthToken: Boolean(config.authToken),
-        providerBaseUrl: config.providerBaseUrl,
+        providerBaseUrl: providerUrlForDisplay(config.providerBaseUrl),
         providerType: config.providerType,
       }),
       modelConfig: config,

@@ -1,3 +1,4 @@
+import { providerUrlForDisplay } from "../harness/provider-url.js";
 import {
   batchCheckpointSchema,
   replyPublicationMarker,
@@ -461,13 +462,16 @@ export class ReviewWorker {
         resolvedProviderConfig,
       );
       context.assertOwned();
+      const providerBaseUrl = providerUrlForDisplay(
+        resolvedProviderConfig.providerBaseUrl,
+      );
       const interactionRun = await scoped.createInteractionRun({
         interactionJobId: job.id,
         tenantId: tenant.id,
         provider: reviewProvider.name,
         model: resolvedProviderConfig.reviewModel,
         modelProfileName: resolvedProviderConfig.modelProfileName,
-        providerBaseUrl: resolvedProviderConfig.providerBaseUrl,
+        providerBaseUrl,
         providerType: resolvedProviderConfig.providerType,
         textGenerationModel: resolvedProviderConfig.textGenerationModel,
         reviewReasoningEffort: resolvedProviderConfig.reviewReasoningEffort,
@@ -535,7 +539,7 @@ export class ReviewWorker {
         harnessSource: resolvedProviderConfig.harnessSource,
         reviewModel: resolvedProviderConfig.reviewModel,
         textGenerationModel: resolvedProviderConfig.textGenerationModel,
-        providerBaseUrl: resolvedProviderConfig.providerBaseUrl,
+        providerBaseUrl,
         providerType: resolvedProviderConfig.providerType,
       });
 

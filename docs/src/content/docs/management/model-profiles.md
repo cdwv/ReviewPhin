@@ -84,6 +84,14 @@ The direct token is used only for that catalog request. ReviewPhin does not stor
 
 The table includes the model ID, display name, supported reasoning efforts, default effort, and vision support. Use `--output plain` for tab-separated rows or `--output json` for structured output.
 
+## Provider query parameters
+
+ReviewPhin stores the full `--base-url` in the profile. Use `--auth-token` for credentials. Profile output and new run metadata omit the query string. Changing even one query parameter requires replacing or clearing a saved token.
+
+For Azure, a URL such as `https://my-resource.openai.azure.com?api-version=2025-01-01` with `--provider-type azure` uses Copilot's API version option. Use the version supported by your deployment and keep `api-version` as the only parameter.
+
+For other query strings, ReviewPhin passes the URL through and logs a warning. The bundled Copilot CLI can append the request path after the query string, changing the last parameter. Prefer a query-free gateway URL for those endpoints.
+
 ## OpenAI-compatible endpoint
 
 Any provider that exposes an OpenAI-compatible API can be used with `--provider-type openai`.
@@ -232,8 +240,7 @@ Model discovery runs during `model-profile add` and `model-profile check` for ex
 Re-run `model-profile add` with the same `--name` to update fields. Nullable fields can be cleared:
 
 ```bash
-reviewphin model-profile add --name my-profile --clear-base-url
-reviewphin model-profile add --name my-profile --clear-auth-token
+reviewphin model-profile add --name my-profile --clear-base-url --clear-auth-token
 ```
 
 `--clear-base-url` also clears the stored provider type and wire API. You cannot set new values for provider type or wire API in the same command that clears the base URL.

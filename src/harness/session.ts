@@ -1,3 +1,4 @@
+import { providerUrlRedactor, redactProviderError } from "./provider-url.js";
 import { bounded, SETUP_TIMEOUT_MS, CLEANUP_TIMEOUT_MS } from "./deadlines.js";
 import { join } from "node:path";
 
@@ -96,7 +97,9 @@ export class HarnessSessionRuntime {
           ),
         }
       : request;
+    const redact = providerUrlRedactor(spec.modelConfig.providerBaseUrl);
     const runLog = new HarnessRunLog({
+      redact,
       harness: adapter.metricsName,
       logDir: resolveLogDir(this.runLogDir, adapter.logDirectoryName, spec),
       prompt: spec.prompt,
@@ -161,7 +164,7 @@ export class HarnessSessionRuntime {
             },
           });
           // Adapters may finish after cancellation, even if they ignore the signal.
-          if (signal.aborted) await this.closeSession(opened);
+          if (signal.aborted) await this.closeSession(opened, redact);
           return opened;
         },
       );
@@ -252,12 +255,12 @@ export class HarnessSessionRuntime {
           "Harness structured output recovery ended unexpectedly",
         );
       } finally {
-        await this.closeSession(session);
+        await this.closeSession(session, redact);
       }
     } catch (error) {
-      caughtError = error;
-      runLog.setError(error);
-      throw error;
+      caughtError = redactProviderError(error, redact);
+      runLog.setError(caughtError);
+      throw caughtError;
     } finally {
       if (harnessSessionKey && spec.logging?.onMetrics) {
         try {
@@ -296,13 +299,19 @@ export class HarnessSessionRuntime {
     }
   }
 
-  private async closeSession(session: HarnessSession) {
+  private async closeSession(
+    session: HarnessSession,
+    redact: ReturnType<typeof providerUrlRedactor>,
+  ) {
     try {
       await bounded("cleanup", CLEANUP_TIMEOUT_MS, (signal) =>
         session.close(signal),
       );
     } catch (err) {
-      this.logger.warn({ err }, "Failed to close harness session");
+      this.logger.warn(
+        { err: redactProviderError(err, redact) },
+        "Failed to close harness session",
+      );
     }
   }
 

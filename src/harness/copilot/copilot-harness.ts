@@ -64,8 +64,14 @@ export class CopilotHarness implements HarnessAdapter {
     agent,
     customizations,
     onEvent,
+    logger,
   }: HarnessSessionInput): Promise<HarnessSession> {
     const provider = buildProviderConfig(spec.modelConfig);
+    if (provider?.baseUrl.includes("?")) {
+      logger.warn(
+        "Copilot CLI may append the request path after the provider query string. Check the endpoint or use a query-free gateway URL.",
+      );
+    }
     const { logLevel, cliPath } = this.options;
     const client = new CopilotClient({
       ...(!provider && spec.modelConfig.authToken
@@ -218,8 +224,19 @@ function buildProviderConfig(
     return undefined;
   }
 
+  // Copilot appends the request path to baseUrl. Its Azure option places
+  // api-version after that path. Never silently drop other query parameters.
+  let baseUrl = settings["base-url"];
+  let apiVersion: string | null = null;
+  if (settings["provider-type"] === "azure") {
+    const url = new URL(baseUrl);
+    if (url.searchParams.size === 1)
+      apiVersion = url.searchParams.get("api-version");
+    if (apiVersion) baseUrl = baseUrl.slice(0, baseUrl.indexOf("?"));
+  }
   return {
-    baseUrl: settings["base-url"],
+    baseUrl,
+    ...(apiVersion ? { azure: { apiVersion } } : {}),
     ...(settings["provider-type"] ? { type: settings["provider-type"] } : {}),
     wireApi: settings["wire-api"] ?? defaultWireApi,
     ...(profile.authToken ? { apiKey: profile.authToken } : {}),

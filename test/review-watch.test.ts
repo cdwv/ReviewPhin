@@ -210,6 +210,7 @@ describe("review job watcher", () => {
         data: {
           attempt: 2,
           apiToken: "super-secret",
+          providerBaseUrl: "https://example.test/v1?route=hidden-value",
           context: { authorization: "nested-secret" },
           successful: true,
         },
@@ -251,6 +252,7 @@ describe("review job watcher", () => {
 
     expect(jsonl).not.toContain("super-secret");
     expect(jsonl).not.toContain("nested-secret");
+    expect(jsonl).not.toContain("hidden-value");
     const activity = jsonl
       .trim()
       .split("\n")
@@ -262,6 +264,7 @@ describe("review job watcher", () => {
       data: {
         attempt: 2,
         apiToken: "[redacted]",
+        providerBaseUrl: "https://example.test/v1",
         successful: true,
       },
     });

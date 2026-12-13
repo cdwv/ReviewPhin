@@ -423,6 +423,98 @@ describe("HarnessSessionRuntime", () => {
     });
   });
 
+  it("passes the exact endpoint to Copilot and redacts SDK diagnostics and session events", async ({
+    onTestFinished,
+  }) => {
+    const root = await mkdtemp(join(tmpdir(), "reviewphin-url-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const base = "https://llm.example.com/v1";
+    const url = base + "?api-version=2025-01-01&route=private-value";
+    const logger = createLogger();
+    const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
+      logger,
+      runLogDir: root,
+      timeoutMs: 1000,
+      maxPromptMemoryChars: 5000,
+    });
+    const spec = {
+      prompt: "Review this.",
+      modelConfig: {
+        ...createModelConfig(),
+        providerBaseUrl: url,
+        harnessOptions: { "base-url": url },
+      },
+      tools: [],
+      subagents: [],
+      logging: {
+        interactionRunId: "run_1",
+        interactionJobId: null,
+        tenantId: null,
+        runDirectory: root,
+        pathSegments: ["reviewer"],
+      },
+    };
+    const event = {
+      type: "session.info",
+      data: {
+        message: "Endpoint " + url,
+        other: "https://other.example/?keep=yes",
+        request: base + "/responses?route=private-value",
+      },
+    } as unknown as SessionEvent;
+    createSessionMock.mockResolvedValueOnce(createSession({ events: [event] }));
+    await runtime.run(spec);
+    expect(createSessionMock.mock.calls[0]?.[0].provider.baseUrl).toBe(url);
+    const log = () =>
+      readFile(join(root, "copilot", "reviewer", "session.json"), "utf8");
+    expect(await log()).toContain("Endpoint " + base);
+    expect(await log()).toContain("https://other.example/?keep=yes");
+    expect(await log()).not.toContain("private-value");
+    createSessionMock.mockRejectedValueOnce(
+      new Error("Cannot connect to " + url),
+    );
+    await expect(runtime.run(spec)).rejects.toThrow(
+      /^Cannot connect to https:\/\/llm\.example\.com\/v1$/,
+    );
+    expect(await log()).not.toContain("private-value");
+  });
+
+  it("passes a single Azure api-version through the SDK option without discarding other parameters", async ({
+    onTestFinished,
+  }) => {
+    const root = await mkdtemp(join(tmpdir(), "reviewphin-azure-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const base = "https://example.openai.azure.com";
+    const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
+      logger: createLogger(),
+      runLogDir: root,
+      timeoutMs: 1000,
+      maxPromptMemoryChars: 5000,
+    });
+    for (const extra of ["", "&route=other"]) {
+      const url = base + "?api-version=2025-01-01" + extra;
+      createSessionMock.mockResolvedValueOnce(createSession());
+      await runtime.run({
+        prompt: "Review this.",
+        modelConfig: {
+          ...createModelConfig(),
+          providerBaseUrl: url,
+          providerType: "azure",
+        },
+        tools: [],
+        subagents: [],
+      });
+      expect(createSessionMock.mock.calls.at(-1)?.[0].provider).toEqual({
+        type: "azure",
+        wireApi: "responses",
+        baseUrl: extra ? url : base,
+        ...(extra ? {} : { azure: { apiVersion: "2025-01-01" } }),
+      });
+    }
+  });
+
   it("omits reasoningEffort from createSession when no effort is requested", async () => {
     createSessionMock.mockResolvedValue(createSession());
     startMock.mockResolvedValue(undefined);

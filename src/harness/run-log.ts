@@ -13,6 +13,7 @@ import type {
 } from "./types.js";
 
 interface HarnessRunLogOptions {
+  redact?: ((text: string) => string) | undefined;
   harness: string;
   logDir: string;
   prompt: string;
@@ -89,11 +90,13 @@ export class HarnessRunLog {
       skillDirectories: customizations.skillDirectories,
     };
   }
+  private readonly redact: HarnessRunLogOptions["redact"];
   private readonly logDir: string;
   private readonly record: HarnessRunLogRecord;
 
   public constructor(options: HarnessRunLogOptions) {
     this.logDir = options.logDir;
+    this.redact = options.redact;
     this.record = {
       harness: options.harness,
       startedAt: new Date().toISOString(),
@@ -194,7 +197,16 @@ export class HarnessRunLog {
   public async flush(): Promise<string> {
     this.record.finishedAt = new Date().toISOString();
     await mkdir(this.logDir, { recursive: true });
-    await writeFile(this.path, JSON.stringify(this.record, null, 2), "utf8");
+    const redact = this.redact;
+    const replacer = redact
+      ? (_key: string, value: unknown) =>
+          typeof value === "string" ? redact(value) : value
+      : undefined;
+    await writeFile(
+      this.path,
+      JSON.stringify(this.record, replacer, 2),
+      "utf8",
+    );
     return this.path;
   }
 }

@@ -121,6 +121,61 @@ it("uses the selected schema for help, updates, typed storage, discovery and cle
   );
 });
 
+it("round-trips custom provider queries while hiding them in profile output", async ({
+  onTestFinished,
+}) => {
+  const { run, file, cleanup } = await setup();
+  onTestFinished(cleanup);
+  const base = "https://gateway.example/v1";
+  const url = base + "?api-version=2025-01-01&route=private%3Dvalue";
+  const add = (...args: string[]) =>
+    run(
+      "add",
+      "--name",
+      "byok",
+      "--review-model",
+      "fixture",
+      "--ignore-missing-model",
+      ...args,
+    );
+  for (const invalid of [
+    "ftp://gateway.example/v1",
+    "https://user:pass@gateway.example/v1",
+    base + "#fragment",
+  ]) {
+    await expect(add("--base-url", invalid)).rejects.toThrow(
+      "invalid harness options --base-url",
+    );
+  }
+  const created = await add(
+    "--base-url=" + url,
+    "--auth-token",
+    "private-token",
+  );
+  const updated = await add("--text-generation-model", "fixture");
+  for (const output of [created, updated, await run("list")]) {
+    expect(output).not.toContain("api-version");
+    expect(output).not.toContain("private");
+    const result = JSON.parse(output);
+    expect(Array.isArray(result) ? result[0] : result).toMatchObject({
+      providerBaseUrl: base,
+      harnessOptions: { "base-url": base },
+    });
+  }
+  await expect(add("--base-url", base + "?route=other")).rejects.toThrow(
+    "--clear-auth-token",
+  );
+  const storage = await openSqliteTestStorage(file);
+  try {
+    const saved = await storage.stores.modelProfiles.get("byok");
+    expect(saved?.providerBaseUrl).toBe(url);
+    expect(JSON.parse(saved!.harnessConfigJson!).options["base-url"]).toBe(url);
+  } finally {
+    await storage.close();
+  }
+  await add("--base-url", base + "?route=other", "--clear-auth-token");
+});
+
 it("never forwards a stored token across harnesses or endpoints, including after default drift", async ({
   onTestFinished,
 }) => {

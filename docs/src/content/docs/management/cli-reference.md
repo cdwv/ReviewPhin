@@ -330,7 +330,7 @@ reviewphin model-profile add \
 | `--harness`                                | No       | Pin the profile to a harness. Only `copilot` is supported. |
 | `--clear-harness-options`                  | No       | Remove all harness-specific settings before applying new ones. To change the destination of a stored token, also pass `--clear-auth-token` or `--auth-token`. |
 | `--clear-harness`                          | No       | Follow `REVIEWPHIN_DEFAULT_HARNESS` instead of keeping a pin. |
-| `--base-url`                               | No       | HTTP or HTTPS provider base URL without credentials, query parameters or fragments. Leave unset for native Copilot CLI profiles.                                              |
+| `--base-url`                               | No       | HTTP or HTTPS endpoint without embedded credentials or fragments. See [provider query parameters](../model-profiles/#provider-query-parameters). Leave unset for native Copilot CLI profiles.                                              |
 | `--provider-type`                          | No       | `openai`, `azure`, or `anthropic`. Requires `--base-url`.                                             |
 | `--wire-api`                               | No       | `responses` or `completions`. Defaults to `responses` for BYOK profiles.                                          |
 | `--auth-token`                             | No       | API key for the BYOK provider, or an override GitHub PAT for Copilot profiles. Always masked in CLI output.       |

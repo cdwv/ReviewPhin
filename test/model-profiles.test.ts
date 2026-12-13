@@ -112,7 +112,9 @@ describe("model profile resolution", () => {
       get: vi.fn(async (name: string) =>
         createProfile(name, {
           providerBaseUrl:
-            name === "byok-prod" ? "https://llm.example.com/v1" : null,
+            name === "byok-prod"
+              ? "https://llm.example.com/v1?api-version=2025-01-01"
+              : null,
           providerType: name === "byok-prod" ? "openai" : null,
           wireApi: name === "byok-prod" ? "completions" : null,
           authToken: name === "byok-prod" ? "secret-token" : null,
@@ -141,7 +143,10 @@ describe("model profile resolution", () => {
       authToken: "secret-token",
       reviewModel: "custom-review",
       textGenerationModel: "custom-text",
-      providerBaseUrl: "https://llm.example.com/v1",
+      providerBaseUrl: "https://llm.example.com/v1?api-version=2025-01-01",
+      harnessOptions: {
+        "base-url": "https://llm.example.com/v1?api-version=2025-01-01",
+      },
       providerType: "openai",
     });
     expect(resolved.wireApi).toBe("completions");

@@ -1,3 +1,4 @@
+import { providerUrlForDisplay } from "./harness/provider-url.js";
 import type { ModelProfileRecord } from "./storage/contract/index.js";
 import {
   harnessHelp,
@@ -2866,7 +2867,7 @@ function summarizeInteractionRun(interactionRun: InteractionRunRecord) {
     provider: interactionRun.provider,
     model: interactionRun.model,
     modelProfileName: interactionRun.modelProfileName,
-    providerBaseUrl: interactionRun.providerBaseUrl,
+    providerBaseUrl: providerUrlForDisplay(interactionRun.providerBaseUrl),
     providerType: interactionRun.providerType,
     textGenerationModel: interactionRun.textGenerationModel,
     status: interactionRun.status,
@@ -3589,7 +3590,7 @@ function summarizeModelProfile(
     effectiveHarness: profile.harness ?? defaultHarness,
     harnessOptions,
     name: profile.name,
-    providerBaseUrl: profile.providerBaseUrl,
+    providerBaseUrl: providerUrlForDisplay(profile.providerBaseUrl),
     providerType: profile.providerType,
     wireApi: profile.wireApi,
     reviewModel: profile.reviewModel,
