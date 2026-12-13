@@ -10,7 +10,7 @@ import type {
   HarnessSession,
   HarnessSessionInput,
 } from "../adapter.js";
-import { copilotDefinition } from "./definition.js";
+import { copilotDefinition, defaultWireApi } from "./definition.js";
 import type { HarnessEvent, HarnessModelConfig } from "../types.js";
 import {
   discoverAvailableModels,
@@ -31,6 +31,7 @@ export class CopilotHarness implements HarnessAdapter {
   readonly logDirectoryName = copilotDefinition.logDirectoryName;
   readonly usageUnits = copilotDefinition.usageUnits;
   readonly acceptsUnmarkedLogs = copilotDefinition.acceptsUnmarkedLogs;
+  readonly profile = copilotDefinition.profile;
   readonly capabilities = copilotDefinition.capabilities;
 
   readonly summarizeMetrics = summarizeHarnessRunLog;
@@ -39,19 +40,23 @@ export class CopilotHarness implements HarnessAdapter {
   constructor(
     private readonly options: Omit<
       DiscoverAvailableModelsInput,
-      "authToken"
+      "authToken" | "signal"
     > = {},
     private readonly catalogClientFactory?: ModelCatalogClientFactory,
   ) {}
 
-  listModels({ authToken }: { authToken: string | null }) {
+  listModels({
+    authToken,
+    signal,
+  }: Parameters<HarnessAdapter["listModels"]>[0]) {
     return discoverAvailableModels(
-      { ...this.options, authToken },
+      { ...this.options, authToken, signal },
       this.catalogClientFactory,
     );
   }
 
   async openSession({
+    signal,
     spec,
     hostTools,
     enabledToolIds,
@@ -77,8 +82,13 @@ export class CopilotHarness implements HarnessAdapter {
       return { kind: "user-not-available" };
     };
 
+    const forceStop = () => {
+      void client.forceStop().catch(() => {});
+    };
+    signal.addEventListener("abort", forceStop, { once: true });
     try {
       await client.start();
+      signal.throwIfAborted();
       const skillDirectories = customizations?.skillDirectories ?? [];
       const hasSkills =
         skillDirectories.length > 0 && enabledToolIds.includes("skill");
@@ -120,6 +130,7 @@ export class CopilotHarness implements HarnessAdapter {
         ...(agent ? { agent } : {}),
       });
 
+      signal.throwIfAborted();
       const unsubscribe = session.on((event) => onEvent(toHarnessEvent(event)));
       return {
         sessionKey: session.sessionId,
@@ -151,18 +162,25 @@ export class CopilotHarness implements HarnessAdapter {
           const { messageId, requestId, content } = response.data;
           return { messageId, requestId: requestId ?? null, content };
         },
-        async close() {
+        async close(cleanup) {
+          cleanup.addEventListener("abort", forceStop, { once: true });
           try {
             unsubscribe();
             await session.disconnect();
           } finally {
-            await client.stop();
+            try {
+              await client.stop();
+            } finally {
+              cleanup.removeEventListener("abort", forceStop);
+            }
           }
         },
       };
     } catch (error) {
-      await client.stop();
+      if (!signal.aborted) await client.stop();
       throw error;
+    } finally {
+      signal.removeEventListener("abort", forceStop);
     }
   }
 }
@@ -189,14 +207,21 @@ function toHarnessEvent(event: SessionEvent): HarnessEvent {
 function buildProviderConfig(
   profile: HarnessModelConfig,
 ): ProviderConfig | undefined {
-  if (!profile.providerBaseUrl) {
+  const settings = copilotDefinition.profile.schema.parse(
+    profile.harnessOptions ?? {
+      "base-url": profile.providerBaseUrl ?? undefined,
+      "provider-type": profile.providerType ?? undefined,
+      "wire-api": profile.wireApi ?? undefined,
+    },
+  );
+  if (!settings["base-url"]) {
     return undefined;
   }
 
   return {
-    baseUrl: profile.providerBaseUrl,
-    ...(profile.providerType ? { type: profile.providerType } : {}),
-    wireApi: profile.wireApi ?? "responses",
+    baseUrl: settings["base-url"],
+    ...(settings["provider-type"] ? { type: settings["provider-type"] } : {}),
+    wireApi: settings["wire-api"] ?? defaultWireApi,
     ...(profile.authToken ? { apiKey: profile.authToken } : {}),
   };
 }

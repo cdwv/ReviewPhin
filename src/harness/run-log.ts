@@ -47,7 +47,15 @@ interface HarnessStructuredOutputAttemptRecord {
   modelUsage: AttemptModelUsage[];
 }
 
+/** Optional portable inspection evidence for adapters with opaque event formats. */
+export interface HarnessEvidence {
+  instructions?: string;
+  calls: { type: string; toolCallId: string | null; detail: string }[];
+  results: { toolCallId: string | null; content: string }[];
+}
+
 export interface HarnessRunLogRecord {
+  evidence?: HarnessEvidence;
   /** Absent in legacy logs. */
   harness?: string;
   repositoryCustomizations?: Omit<RepositoryCustomizations, "instructions">;
@@ -119,6 +127,31 @@ export class HarnessRunLog {
       prompt: this.record.prompt,
       events: this.record.events,
       metadata: this.record.metadata,
+    };
+  }
+
+  public setEvidence(evidence: HarnessEvidence): void {
+    // Bound the extra data even for sessions with very large tool responses.
+    let remaining = 120_000;
+    const results: HarnessEvidence["results"] = [];
+    for (const result of evidence.results.slice(0, 250)) {
+      if (!remaining) break;
+      const content = result.content.slice(0, Math.min(14_000, remaining));
+      remaining -= content.length;
+      results.push({ toolCallId: result.toolCallId, content });
+    }
+    this.record.evidence = {
+      ...(evidence.instructions
+        ? { instructions: evidence.instructions.slice(0, 64_000) }
+        : {}),
+      calls: evidence.calls
+        .slice(0, 250)
+        .map(({ type, toolCallId, detail }) => ({
+          type,
+          toolCallId,
+          detail: detail.slice(0, 1800),
+        })),
+      results,
     };
   }
 

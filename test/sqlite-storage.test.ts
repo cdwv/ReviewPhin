@@ -32,12 +32,13 @@ describe("model profile harness migration", () => {
 
     const previous = new DatabaseSync(path);
     previous.exec(
-      "ALTER TABLE model_profiles DROP COLUMN harness; DELETE FROM storage_migrations WHERE migration_id = 'sqlite:0014_v8_model_profile_harness'",
+      "ALTER TABLE model_profiles DROP COLUMN harness_config_json; DELETE FROM storage_migrations WHERE migration_id = 'sqlite:0015_v9_harness_config'; ALTER TABLE model_profiles DROP COLUMN harness; DELETE FROM storage_migrations WHERE migration_id = 'sqlite:0014_v8_model_profile_harness'",
     );
     previous.close();
     const upgraded = await openSqliteTestStorage(path);
     expect(await upgraded.stores.modelProfiles.get("legacy")).toEqual({
       ...original,
+      harnessConfigJson: null,
       harness: "copilot",
     });
     expect(
@@ -188,6 +189,7 @@ describe("SqliteStorage review findings", () => {
         adapter_name: "sqlite",
         migration_id: "sqlite:0014_v8_model_profile_harness",
       },
+      { adapter_name: "sqlite", migration_id: "sqlite:0015_v9_harness_config" },
     ]);
     expect(columnNames.has("anchor_json")).toBe(true);
     expect(columnNames.has("interaction_run_id")).toBe(true);
@@ -456,7 +458,7 @@ describe("SqliteStorage review findings", () => {
         "updated_at",
       ]),
     );
-    expect(migrations.count).toBe(14);
+    expect(migrations.count).toBe(15);
     await storage.close();
   });
 
@@ -799,6 +801,7 @@ describe("SqliteStorage review findings", () => {
       { migration_id: "sqlite:0012_v6_session_metrics" },
       { migration_id: "sqlite:0013_v7_interaction_batches" },
       { migration_id: "sqlite:0014_v8_model_profile_harness" },
+      { migration_id: "sqlite:0015_v9_harness_config" },
     ]);
     verifiedDb.close();
   });
@@ -990,6 +993,7 @@ describe("SqliteStorage review findings", () => {
       { migration_id: "sqlite:0012_v6_session_metrics" },
       { migration_id: "sqlite:0013_v7_interaction_batches" },
       { migration_id: "sqlite:0014_v8_model_profile_harness" },
+      { migration_id: "sqlite:0015_v9_harness_config" },
     ]);
   });
 

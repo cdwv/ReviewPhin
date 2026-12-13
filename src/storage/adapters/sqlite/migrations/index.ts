@@ -1,3 +1,4 @@
+import harnessConfigMigration from "./0015-v9-harness-config.js";
 import baselineMigration from "./0001-v0-baseline.js";
 import platformTenantsMigration from "./0002-v1-platform-tenants.js";
 import reviewEntityIdsMigration from "./0003-v1-review-entity-ids.js";
@@ -29,4 +30,5 @@ export const SQLITE_MIGRATIONS: readonly SqliteMigration[] = [
   sessionMetricsMigration,
   interactionBatchesMigration,
   modelProfileHarnessMigration,
+  harnessConfigMigration,
 ];

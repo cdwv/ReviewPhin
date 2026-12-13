@@ -77,7 +77,11 @@ describe("HarnessReviewProvider", () => {
       adapters: [copilotDefinition, adapter],
     };
     await storage.upsertModelProfile(
-      { name: "other", harness: adapter.id },
+      {
+        name: "other",
+        harness: adapter.id,
+        harnessOptions: { region: "east", temperature: 0.2 },
+      },
       catalog,
     );
     const tenant = await storage.upsertTenant(
@@ -155,6 +159,11 @@ describe("HarnessReviewProvider", () => {
     );
     expect(open).toHaveBeenCalledWith(
       expect.objectContaining({
+        spec: expect.objectContaining({
+          modelConfig: expect.objectContaining({
+            harnessOptions: { region: "east", temperature: 0.2 },
+          }),
+        }),
         enabledToolIds: ["view"],
         roles: [],
         agent: undefined,

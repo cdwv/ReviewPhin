@@ -7,6 +7,7 @@ import { routingResultSchema } from "./interaction-router.js";
 // its own run before resuming, so historical attempts remain inspectable.
 const currentBatchCheckpointSchema = z.object({
   version: z.literal(2),
+  harness: z.string().min(1).optional(),
   headSha: z.string(),
   requestIds: z.array(z.string()),
   routing: routingResultSchema.extend({

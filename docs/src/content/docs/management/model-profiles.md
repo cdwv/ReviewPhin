@@ -29,6 +29,10 @@ reviewphin model-profile check --name team
 
 Omitting `--harness` on an update keeps the stored setting. Clearing it restores inheritance. The list shows both the stored and effective harness. If the selected harness cannot run a profile, ReviewPhin reports the error and never switches harnesses automatically.
 
+Use `reviewphin model-profile add --help --harness copilot` to list the supported options. A saved token stays bound to its harness and destination even if the server default changes. When switching harnesses, use `--clear-harness-options` to discard the previous settings. When changing or clearing the endpoint or switching harnesses, explicitly replace a saved token with `--auth-token` or remove it with `--clear-auth-token`.
+
+A retry can resume a saved comment batch only on its original harness. If the harness changes during a partially published batch, restore the original selection before retrying.
+
 Startup checks profile fields without contacting model catalogs. Run `model-profile check` to validate all profiles and their explicit model names. Custom provider catalogs cannot currently be verified, so those checks return a nonzero exit code.
 
 ## Copilot CLI profile
@@ -214,6 +218,8 @@ The suggested models are examples. Availability depends on the account or organi
 ## Save-time model validation
 
 When you create or update a profile, ReviewPhin resolves the complete result first. It then checks every explicit native Copilot model against the catalog for that profile's credentials before changing storage. This includes stored model values retained during a partial update.
+
+When a catalog lists supported reasoning levels, ReviewPhin checks the effective effort for each model, including inherited routing settings. An unsupported effort fails even with `--ignore-missing-model`. An empty list leaves the effort unverified.
 
 If an explicit model is missing, or the catalog cannot be loaded, the command fails and leaves both the profile and the current default unchanged. An unset native review model is valid: `null` tells Copilot CLI to choose its default and does not require a catalog lookup. An unset text-generation model inherits the review model, so the explicit review model is checked once.
 

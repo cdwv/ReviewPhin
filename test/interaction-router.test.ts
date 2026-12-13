@@ -152,7 +152,13 @@ describe("model-assisted interaction routing", () => {
       );
       expect(result.source).toBe("chatter");
       expect(run).toHaveBeenCalledTimes(2);
-      expect(run.mock.calls[1]?.[0]).toMatchObject({ model: "chatter" });
+      expect(run.mock.calls[0]?.[0]).toMatchObject({
+        logging: { pathSegments: ["routing"] },
+      });
+      expect(run.mock.calls[1]?.[0]).toMatchObject({
+        model: "chatter",
+        logging: { pathSegments: ["routing", "fallback"] },
+      });
       expect(result.decisions.map((d) => d.requestId)).toEqual(
         requests.map((r) => r.id),
       );

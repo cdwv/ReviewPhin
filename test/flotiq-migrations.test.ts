@@ -1,3 +1,4 @@
+import ensureV009CtdsExist from "../src/storage/adapters/flotiq/migrations/v009.js";
 import { Flotiq } from "@flotiq/flotiq-api-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "pino";
@@ -427,6 +428,20 @@ describe("Flotiq v008 model profile migration", () => {
     expect(
       fetch.mock.calls.filter(([, init]) => init?.method === "PUT"),
     ).toHaveLength(1);
+    await ensureV009CtdsExist("fixture");
+    await ensureV009CtdsExist("fixture");
+    expect(ctd.metaDefinition.order).toEqual([
+      ...originalOrder,
+      "harness",
+      "harnessConfigJson",
+    ]);
+    expect(
+      ctd.schemaDefinition.allOf.find((part) => part.properties)?.properties,
+    ).toHaveProperty("harnessConfigJson.type", "string");
+    expect(
+      fetch.mock.calls.filter(([, init]) => init?.method === "PUT"),
+    ).toHaveLength(2);
+    expect(batchUpdate).toHaveBeenCalledTimes(3);
   });
 });
 

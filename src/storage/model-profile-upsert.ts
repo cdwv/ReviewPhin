@@ -1,6 +1,13 @@
 import {
+  storedSettings,
+  legacyProfilePatch,
+  profileOptions,
+  ModelProfileConfigurationError,
+  type HarnessOptions,
+} from "../harness/profile.js";
+import {
   defaultHarnessCatalog,
-  resolveProfileHarness,
+  requireHarness,
   type HarnessCatalog,
 } from "../harness/selection.js";
 import type {
@@ -9,8 +16,17 @@ import type {
   UpsertModelProfileInput,
 } from "./contract/index.js";
 
+export type ProfileUpdate = Omit<
+  UpsertModelProfileInput,
+  "harnessConfigJson"
+> & {
+  harnessOptions?: Record<string, string | boolean | number | null>;
+  clearHarnessOptions?: boolean;
+};
+
 export interface ResolvedModelProfileUpsertInput {
   readonly name: string;
+  readonly harnessConfigJson: string | null;
   readonly harness: string | null;
   readonly providerBaseUrl: string | null;
   readonly providerType: "openai" | "azure" | "anthropic" | null;
@@ -27,12 +43,81 @@ export interface ResolvedModelProfileUpsertInput {
 
 export function resolveModelProfileUpsertInput(
   existing: ModelProfileRecord | null,
-  input: UpsertModelProfileInput,
+  input: ProfileUpdate,
   catalog: HarnessCatalog = defaultHarnessCatalog,
 ): ResolvedModelProfileUpsertInput {
   const resolved = mergeModelProfileInput(existing, input);
-  resolveProfileHarness(resolved, catalog);
-  return resolved;
+  const id = resolved.harness ?? catalog.defaultHarness;
+  const adapter = requireHarness(catalog.adapters, id, resolved.name);
+  const reset =
+    input.clearHarnessOptions &&
+    (!existing?.authToken || input.authToken !== undefined);
+  const old = !reset && existing ? storedSettings(existing) : null;
+  const patch: Record<string, string | number | boolean | null> = {
+    ...input.harnessOptions,
+    ...legacyProfilePatch(input),
+  };
+  const options: Record<string, string | number | boolean> =
+    input.clearHarnessOptions ? {} : { ...old?.options };
+  for (const [key, value] of Object.entries(patch)) {
+    if (!Object.hasOwn(adapter.profile.schema.shape, key))
+      throw new ModelProfileConfigurationError(
+        "Unsupported harness option --" + key,
+      );
+    if (value !== null) options[key] = value;
+    else {
+      delete options[key];
+      for (const field of adapter.profile.clears?.[key] ?? []) {
+        if (patch[field] != null)
+          throw new ModelProfileConfigurationError(
+            `Cannot combine --clear-${key} with --${field}`,
+          );
+        delete options[field];
+      }
+    }
+  }
+  if (
+    old &&
+    old.harness !== id &&
+    !input.clearHarnessOptions &&
+    Object.keys(old.options).length
+  ) {
+    throw new ModelProfileConfigurationError(
+      `Model profile "${input.name}" cannot use harness "${id}": settings belong to another harness. Use --clear-harness-options.`,
+    );
+  }
+  const serialize = (values: HarnessOptions) =>
+    JSON.stringify({ harness: id, options: values });
+  const parsed = profileOptions(
+    { ...resolved, harnessConfigJson: serialize(options) },
+    adapter,
+  );
+  const scope =
+    adapter.profile.credentialScope ??
+    ((values: HarnessOptions) =>
+      JSON.stringify(
+        Object.entries(values).sort(([a], [b]) => a.localeCompare(b)),
+      ));
+  if (
+    existing?.authToken &&
+    input.authToken === undefined &&
+    (old?.harness !== id || scope(old.options) !== scope(parsed))
+  ) {
+    throw new ModelProfileConfigurationError(
+      "Changing the harness or credential destination requires --auth-token or --clear-auth-token",
+    );
+  }
+  return {
+    ...resolved,
+    providerBaseUrl: null,
+    providerType: null,
+    wireApi: null,
+    ...adapter.profile.legacyColumns?.(parsed),
+    harnessConfigJson:
+      resolved.authToken || Object.keys(parsed).length
+        ? serialize(parsed)
+        : null,
+  };
 }
 
 // Raw adapter writes also copy profiles during storage migrations. Preserve their
@@ -56,6 +141,10 @@ export function mergeModelProfileInput(
 
   return {
     name: input.name,
+    harnessConfigJson: resolveDefined(
+      input.harnessConfigJson,
+      existing?.harnessConfigJson ?? null,
+    ),
     harness: resolveDefined(input.harness, existing?.harness ?? null),
     providerBaseUrl,
     providerType,

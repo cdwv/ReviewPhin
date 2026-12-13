@@ -406,6 +406,33 @@ describe("collected request execution with real SQLite", () => {
     expect(test.published).toEqual([1, 2]);
   });
 
+  it.each([true, false])(
+    "refuses a checkpoint from another harness before publishing again (marked=%s)",
+    async (marked) => {
+      const test = await setup({ failReplyOnce: true });
+      await test.process(1);
+      const [run] = await listAll(test.storage.stores.interactionRuns);
+      const checkpoint = JSON.parse(run!.repliesJson!);
+      expect(checkpoint.harness).toBe("copilot");
+      await test.storage.stores.interactionRuns.replace({
+        ...run!,
+        provider: "other-provider",
+        repliesJson: JSON.stringify({
+          ...checkpoint,
+          harness: marked ? "other" : undefined,
+        }),
+      });
+      const result = await test.process(2);
+      expect(result?.status).toBe("failed");
+      expect(result?.lastError).toContain("different harness");
+      expect(test.published).toEqual([1]);
+      expect(test.route).toHaveBeenCalledOnce();
+      expect(await listAll(test.storage.stores.interactionRuns)).toHaveLength(
+        1,
+      );
+    },
+  );
+
   it.each([1, 2])(
     "resumes checkpoint v%s without repeating completed work",
     async (version) => {
@@ -422,6 +449,7 @@ describe("collected request execution with real SQLite", () => {
           repliesJson: JSON.stringify({
             ...checkpoint,
             version: 1,
+            harness: undefined,
             routing: {
               ...checkpoint.routing,
               decisions: checkpoint.routing.decisions.map((d) => ({

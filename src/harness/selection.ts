@@ -1,18 +1,16 @@
-import type { ModelProfileRecord } from "../storage/contract/index.js";
+import {
+  ModelProfileConfigurationError,
+  profileOptions,
+  type ProfileFields,
+} from "./profile.js";
 import type { HarnessAdapter } from "./adapter.js";
+export { ModelProfileConfigurationError };
 export { defaultHarnessCatalog } from "./index.js";
 
-type Definition = Pick<HarnessAdapter, "id" | "capabilities">;
+type Definition = Pick<HarnessAdapter, "id" | "profile">;
 export interface HarnessCatalog<T extends Definition = Definition> {
   readonly defaultHarness: string;
   readonly adapters: readonly T[];
-}
-
-export class ModelProfileConfigurationError extends Error {
-  public constructor(message: string) {
-    super(message);
-    this.name = "ModelProfileConfigurationError";
-  }
 }
 
 export function requireHarness<T extends Definition>(
@@ -32,44 +30,12 @@ export function requireHarness<T extends Definition>(
   return adapter;
 }
 
-type ProfileFields = Pick<
-  ModelProfileRecord,
-  | "name"
-  | "harness"
-  | "providerBaseUrl"
-  | "providerType"
-  | "wireApi"
-  | "reviewModel"
->;
-
 export function resolveProfileHarness<T extends Definition>(
   profile: ProfileFields,
   catalog: HarnessCatalog<T>,
 ): T {
   const id = profile.harness ?? catalog.defaultHarness;
   const adapter = requireHarness(catalog.adapters, id, profile.name);
-  const { capabilities } = adapter;
-  const problems: string[] = [];
-  if (profile.providerBaseUrl) {
-    if (!capabilities.providerBaseUrl) problems.push("unsupported --base-url");
-    if (!profile.reviewModel)
-      problems.push("custom providers require --review-model");
-  } else {
-    if (profile.providerType)
-      problems.push("provider type requires --base-url");
-    if (profile.wireApi) problems.push("wire api requires --base-url");
-  }
-  if (
-    profile.providerType &&
-    !capabilities.providerTypes.includes(profile.providerType)
-  )
-    problems.push(`unsupported --provider-type "${profile.providerType}"`);
-  if (profile.wireApi && !capabilities.wireApis.includes(profile.wireApi))
-    problems.push(`unsupported --wire-api "${profile.wireApi}"`);
-  if (problems.length) {
-    throw new ModelProfileConfigurationError(
-      `Model profile "${profile.name}" cannot use harness "${id}": ${problems.join("; ")}`,
-    );
-  }
+  profileOptions(profile, adapter);
   return adapter;
 }

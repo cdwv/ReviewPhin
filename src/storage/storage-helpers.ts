@@ -1,3 +1,4 @@
+import type { ProfileUpdate } from "./model-profile-upsert.js";
 import { createId } from "../utils/ids.js";
 import type {
   CreateInteractionJobInput,
@@ -26,7 +27,6 @@ import type {
   TenantRecord,
   UpsertDiscussionMappingInput,
   UpsertInteractionRunMetricsInput,
-  UpsertModelProfileInput,
   InteractionJobStore,
 } from "./contract/index.js";
 import type { HarnessCatalog } from "../harness/selection.js";
@@ -37,7 +37,7 @@ const DEFAULT_PAGE_SIZE = 200;
 export interface StorageHelpers {
   readonly stores: StorageStores;
   upsertModelProfile(
-    input: UpsertModelProfileInput,
+    input: ProfileUpdate,
     catalog?: HarnessCatalog,
   ): Promise<ModelProfileRecord>;
   setDefaultModelProfile(
@@ -147,7 +147,7 @@ export class StoreBackedStorage implements StorageHelpers {
   public constructor(public readonly stores: StorageStores) {}
 
   public async upsertModelProfile(
-    input: UpsertModelProfileInput,
+    input: ProfileUpdate,
     catalog?: HarnessCatalog,
   ): Promise<ModelProfileRecord> {
     const existing = await this.stores.modelProfiles.get(input.name);
@@ -169,6 +169,7 @@ export class StoreBackedStorage implements StorageHelpers {
     await this.stores.modelProfiles.upsert({
       name: input.name,
       harness: resolved.harness,
+      harnessConfigJson: resolved.harnessConfigJson,
       providerBaseUrl: resolved.providerBaseUrl,
       providerType: resolved.providerType,
       wireApi: resolved.wireApi,

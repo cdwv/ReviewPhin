@@ -137,6 +137,17 @@ export const STORAGE_CONTRACT_HISTORY = [
       "Omitted harness updates preserve the stored value. Explicit null clears the pin.",
     ],
   },
+  {
+    id: "storage-v009",
+    summary:
+      "Model profiles store harness-specific settings and credential ownership.",
+    changeKind: "breaking",
+    affectedSurfaces: ["model-profiles"],
+    providerNotes: [
+      "Add nullable harnessConfigJson text. Preserve existing rows with null and copy serialized settings verbatim.",
+      "Keep credentials in authToken. Preserve the binding independently of the optional harness pin.",
+    ],
+  },
 ] as const satisfies readonly StorageContractRevisionMetadata[];
 
 export type StorageContractRevisionId =

@@ -458,6 +458,15 @@ describe("metrics CLI", () => {
       null,
       null,
     );
+    await addMetrics(
+      storage,
+      run.id,
+      "other-session",
+      "custom",
+      null,
+      null,
+      "test.fixture",
+    );
     await storage.close();
 
     const stdout = captureStdout();
@@ -475,12 +484,53 @@ describe("metrics CLI", () => {
       "example.custom-harness.credit",
       "github.copilot.nano-ai-unit",
       null,
+      null,
+    ]);
+    expect(result.units.slice(-2).map((group) => group.harness)).toEqual([
+      "github.copilot-sdk",
+      "test.fixture",
     ]);
     expect(result.units.map((group) => group.runs[0]?.usageAmount)).toEqual([
       7,
       1_000_000_000,
       null,
+      null,
     ]);
+  });
+
+  it("filters stored sessions by harness ID and historical metrics name", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "reviewphin-filter-"));
+    const databasePath = join(workspace, "metrics.sqlite");
+    const storage = await openSqliteTestStorage(databasePath);
+    const run = await createRun(storage, "2026-06-15T12:00:00.000Z");
+    await addMetrics(storage, run.id, "a", "review", null, null);
+    await addMetrics(
+      storage,
+      run.id,
+      "b",
+      "review",
+      null,
+      null,
+      "test.fixture",
+    );
+    await storage.close();
+    for (const [id, expected] of [
+      ["copilot", "github.copilot-sdk"],
+      ["test.fixture", "test.fixture"],
+    ] as const) {
+      const stdout = captureStdout();
+      await runCli([
+        "metrics",
+        "sessions",
+        "--harness",
+        id,
+        "--sqlite-database-path",
+        databasePath,
+        "--json",
+      ]);
+      const result = JSON.parse(stdout.value()) as MetricsSessionsResult;
+      expect(result.units.map((group) => group.harness)).toEqual([expected]);
+    }
   });
 
   it("does not load platform modules for metrics-only commands", async () => {
@@ -543,10 +593,11 @@ async function addMetrics(
   sessionType: string,
   usageAmount: number | null,
   usageUnit: string | null = "github.copilot.nano-ai-unit",
+  harness = "github.copilot-sdk",
 ): Promise<void> {
   await storage.upsertInteractionRunMetrics({
     interactionRunId,
-    harness: "github.copilot-sdk",
+    harness,
     harnessSessionKey,
     sessionType,
     triggerKind: "manual-review",

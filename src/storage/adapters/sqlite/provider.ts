@@ -25,7 +25,7 @@ export class SqliteStorageProvider implements StorageProvider {
   }
 
   public getSupportedStorageContract(): string {
-    return "storage-v008";
+    return "storage-v009";
   }
 
   public open(): Promise<void> {

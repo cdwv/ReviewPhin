@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -40,6 +41,7 @@ function createProfile(
   return {
     name,
     harness: null,
+    harnessConfigJson: null,
     providerBaseUrl: null,
     providerType: null,
     wireApi: null,
@@ -336,6 +338,7 @@ describe("model profile resolution", () => {
 describe("effective harness", () => {
   const limited = {
     id: "limited",
+    profile: { schema: z.strictObject({}) },
     capabilities: {
       nativeSubagents: false,
       repositoryTools: [],
@@ -379,7 +382,7 @@ describe("effective harness", () => {
       providerType: "azure",
       wireApi: "completions",
     });
-    const problem = /custom.*limited.*base-url.*provider-type.*wire-api/;
+    const problem = /custom.*limited.*another harness/;
     expect(() =>
       resolveModelProfileUpsertInput(profile, { name: profile.name }, catalog),
     ).toThrow(problem);

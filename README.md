@@ -319,7 +319,7 @@ Add a directive in the code review **description** (the merge request descriptio
 /reviewphin-profile byok-gpt5.4
 ```
 
-This selects a named model profile for every review run on that code review. To read more about named model profiles, read [Model profiles](https://reviewphin.com/docs/management/model-profiles/).
+This selects a named model profile for every review run on that code review. Run `reviewphin model-profile add --help --harness copilot` for the supported harness options. To read more about named model profiles, read [Model profiles](https://reviewphin.com/docs/management/model-profiles/).
 
 ---
 

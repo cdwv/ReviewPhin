@@ -1,11 +1,12 @@
+import type { ZodObject } from "zod";
+import type { HarnessOptions, HarnessProfile } from "./profile.js";
 import type { Logger } from "pino";
 import type { AvailableModel } from "../review/model-catalog.js";
 import type { VisionLimits } from "./image-input.js";
 import type { ResolvedHarnessTools, HarnessRole } from "./registry.js";
 import type { RepositoryCustomizations } from "./repository-customizations.js";
-import type { AttemptModelUsage } from "./run-log.js";
+import type { AttemptModelUsage, HarnessEvidence } from "./run-log.js";
 import type { HarnessMetricsInput } from "./run-metrics.js";
-import type { AppConfig } from "../config.js";
 import type {
   HarnessAssistantMessage,
   HarnessEvent,
@@ -33,27 +34,34 @@ export interface HarnessDefinition {
   readonly catalogSource: string;
   readonly metricsName: string;
   readonly logDirectoryName: string;
+  readonly profile: HarnessProfile;
   readonly capabilities: {
     nativeSubagents: boolean;
     repositoryTools: readonly RepositoryToolId[];
-    providerBaseUrl: boolean;
-    providerTypes: readonly string[];
-    wireApis: readonly string[];
   };
 }
 
 export interface HarnessRegistration extends HarnessDefinition {
-  create(config: AppConfig): Promise<HarnessAdapter>;
+  /** Read only deployment options, never profile credentials. */
+  environment: ZodObject;
+  create(settings: Readonly<Record<string, unknown>>): Promise<HarnessAdapter>;
 }
 
 export interface HarnessAdapter extends HarnessDefinition {
-  listModels(input: { authToken: string | null }): Promise<AvailableModel[]>;
+  listModels(input: {
+    signal: AbortSignal;
+    options: HarnessOptions;
+    authToken: string | null;
+  }): Promise<AvailableModel[]>;
   openSession(input: HarnessSessionInput): Promise<HarnessSession>;
   summarizeMetrics(record: HarnessMetricsInput): HarnessRunMetricsSummary;
+  summarizeEvidence?(events: readonly HarnessEvent[]): HarnessEvidence;
   summarizeAttemptUsage?(events: HarnessEvent[]): AttemptModelUsage[];
 }
 
 export interface HarnessSessionInput extends ResolvedHarnessTools {
+  /** Aborted if opening the session exceeds the setup budget. */
+  signal: AbortSignal;
   spec: Pick<
     HarnessRunSpec,
     "modelConfig" | "workingDirectory" | "model" | "reasoningEffort"
@@ -79,5 +87,5 @@ export interface HarnessSession {
     /** Absolute deadline in epoch milliseconds, including any adapter setup for this turn. */
     deadlineAt: number;
   }): Promise<HarnessAssistantMessage | undefined>;
-  close(): Promise<void>;
+  close(signal: AbortSignal): Promise<void>;
 }

@@ -1,3 +1,5 @@
+import { bounded, SETUP_TIMEOUT_MS } from "../harness/deadlines.js";
+import { profileOptions } from "../harness/profile.js";
 import {
   resolveProfileHarness,
   ModelProfileConfigurationError,
@@ -26,19 +28,24 @@ export async function listAvailableModels(
   authToken: string | null,
   dependencies: ModelCatalogDependencies,
 ): Promise<number> {
-  if (profile?.providerBaseUrl) {
+  const options = profileOptions(profile, dependencies.adapter);
+  if (dependencies.adapter.profile.supportsDiscovery?.(options) === false) {
     throw new CliError(
       "model_catalog_unavailable",
-      `Model discovery is unavailable for custom-provider profile "${profile.name}".`,
-      { profileName: profile.name },
+      `Model discovery is unavailable for ${profile ? `profile "${profile.name}"` : dependencies.adapter.displayName}.`,
+      profile ? { profileName: profile.name } : undefined,
     );
   }
 
   let models: AvailableModel[];
   try {
-    models = await dependencies.adapter.listModels({
-      authToken: authToken ?? profile?.authToken ?? null,
-    });
+    models = await bounded("model discovery", SETUP_TIMEOUT_MS, (signal) =>
+      dependencies.adapter.listModels({
+        signal,
+        options,
+        authToken: authToken ?? profile?.authToken ?? null,
+      }),
+    );
   } catch {
     throw new CliError(
       "model_catalog_unavailable",
@@ -115,7 +122,8 @@ export async function validateProfileModels(
     };
   }
 
-  if (profile.providerBaseUrl) {
+  const options = profileOptions(profile, dependencies.adapter);
+  if (dependencies.adapter.profile.supportsDiscovery?.(options) === false) {
     return handleUnavailableModelValidation(
       profile.name,
       checkedModels,
@@ -126,9 +134,16 @@ export async function validateProfileModels(
 
   let availableModels: AvailableModel[];
   try {
-    availableModels = await dependencies.adapter.listModels({
-      authToken: profile.authToken ?? null,
-    });
+    availableModels = await bounded(
+      "model discovery",
+      SETUP_TIMEOUT_MS,
+      (signal) =>
+        dependencies.adapter.listModels({
+          signal,
+          options,
+          authToken: profile.authToken ?? null,
+        }),
+    );
   } catch {
     return handleUnavailableModelValidation(
       profile.name,
@@ -138,6 +153,24 @@ export async function validateProfileModels(
     );
   }
 
+  const textModel = profile.textGenerationModel ?? profile.reviewModel;
+  for (const [model, effort] of [
+    [profile.reviewModel, profile.reviewReasoningEffort],
+    [textModel, profile.textGenerationReasoningEffort],
+    [
+      profile.routingModel ?? textModel,
+      profile.routingReasoningEffort ?? profile.textGenerationReasoningEffort,
+    ],
+  ]) {
+    const supported = availableModels.find(
+      (entry) => entry.id === model,
+    )?.supportedReasoningEfforts;
+    if (effort && supported?.length && !supported.includes(effort))
+      throw new CliError(
+        "unsupported_reasoning_effort",
+        `Model "${model}" does not support reasoning effort "${effort}".`,
+      );
+  }
   const availableIds = new Set(availableModels.map((model) => model.id));
   const missingModels = checkedModels.filter(
     (model) => !availableIds.has(model),

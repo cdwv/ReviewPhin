@@ -11,6 +11,7 @@ export interface ModelCatalogClient {
   start(): Promise<void>;
   listModels(): Promise<ModelInfo[]>;
   stop(): Promise<Error[]>;
+  forceStop?(): Promise<void>;
 }
 
 export type ModelCatalogClientFactory = (
@@ -18,6 +19,7 @@ export type ModelCatalogClientFactory = (
 ) => ModelCatalogClient;
 
 export interface DiscoverAvailableModelsInput {
+  readonly signal?: AbortSignal;
   readonly authToken?: string | null | undefined;
   readonly cliPath?: string | undefined;
   readonly logLevel?: CopilotClientOptions["logLevel"] | undefined;
@@ -36,10 +38,16 @@ export async function discoverAvailableModels(
     ...(input.logLevel ? { logLevel: input.logLevel } : {}),
   });
 
+  const abort = () => {
+    void client.forceStop?.().catch(() => {});
+  };
+  input.signal?.addEventListener("abort", abort, { once: true });
   let models: ModelInfo[] = [];
   let operationError: Error | undefined;
   try {
+    input.signal?.throwIfAborted();
     await client.start();
+    input.signal?.throwIfAborted();
     models = await client.listModels();
   } catch (error: unknown) {
     operationError = asError(error);
@@ -56,6 +64,8 @@ export async function discoverAvailableModels(
     }
   } catch (error: unknown) {
     cleanupError = asError(error);
+  } finally {
+    input.signal?.removeEventListener("abort", abort);
   }
 
   if (operationError !== undefined) {

@@ -16,6 +16,22 @@ function model(id: string, overrides: Partial<ModelInfo> = {}): ModelInfo {
 }
 
 describe("Copilot model catalog", () => {
+  it("cancels a slow catalog startup and does not issue a late lookup", async () => {
+    const controller = new AbortController();
+    const forceStop = vi.fn(async () => {});
+    const listModels = vi.fn(async () => []);
+    await expect(
+      discoverAvailableModels({ signal: controller.signal }, () => ({
+        start: async () => controller.abort(new Error("deadline")),
+        stop: async () => [],
+        forceStop,
+        listModels,
+      })),
+    ).rejects.toThrow("deadline");
+    expect(listModels).not.toHaveBeenCalled();
+    expect(forceStop).toHaveBeenCalledOnce();
+  });
+
   it("starts, maps, sorts, and stops the Copilot client", async () => {
     const start = vi.fn(async () => undefined);
     const listModels = vi.fn(async () => [

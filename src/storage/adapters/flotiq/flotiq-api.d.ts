@@ -865,6 +865,7 @@ declare module "@flotiq/flotiq-api-sdk" {
 
     /** Optional model harness ID. */
     harness?: string;
+    harnessConfigJson?: string;
 
     /**
      * Absolute provider API URL. Leave empty for native Copilot access.
@@ -922,6 +923,7 @@ declare module "@flotiq/flotiq-api-sdk" {
     export type FilterableFields = StringWithAutocomplete<
       | "name"
       | "harness"
+      | "harnessConfigJson"
       | "providerBaseUrl"
       | "providerType"
       | "authToken"

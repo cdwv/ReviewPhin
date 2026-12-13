@@ -24,6 +24,7 @@ export interface MetricsDateRange {
 }
 
 export interface MetricsSessionsFilters extends MetricsDateRange {
+  harness?: string;
   connection: string | null;
 }
 
@@ -87,6 +88,7 @@ export interface MetricsConnectionRow {
 }
 
 export interface MetricsUnitGroup {
+  harness: string;
   unit: string | null;
   runs: MetricsRunRow[];
   summary: MetricsSummaryRow[];
@@ -177,6 +179,7 @@ export async function loadMetricsSessions(
     metrics.push(
       ...(await listAll(storage.stores.interactionRunMetrics, {
         filters: {
+          ...(filters.harness ? { harness: { eq: filters.harness } } : {}),
           interactionRunId: {
             in: runs.slice(offset, offset + 100).map((run) => run.id),
           },
@@ -355,18 +358,31 @@ function buildUnitGroups(
   const connectionById = new Map(
     connections.map((connection) => [connection.id, connection]),
   );
-  const byUnit = new Map<string | null, InteractionRunMetricsRecord[]>();
+  const groups = new Map<string, InteractionRunMetricsRecord[]>();
   for (const metric of metrics) {
-    const values = byUnit.get(metric.usageUnit) ?? [];
+    const key = JSON.stringify([metric.harness, metric.usageUnit]);
+    const values = groups.get(key) ?? [];
     values.push(metric);
-    byUnit.set(metric.usageUnit, values);
+    groups.set(key, values);
   }
-  return [...byUnit.entries()]
-    .sort(([left], [right]) =>
-      left === null ? 1 : right === null ? -1 : left.localeCompare(right),
+  return [...groups.values()]
+    .map((values) =>
+      buildUnitGroup(
+        values[0]!.usageUnit,
+        values,
+        runById,
+        tenantById,
+        connectionById,
+      ),
     )
-    .map(([unit, unitMetrics]) =>
-      buildUnitGroup(unit, unitMetrics, runById, tenantById, connectionById),
+    .sort(
+      (a, b) =>
+        a.harness.localeCompare(b.harness) ||
+        (a.unit === null
+          ? 1
+          : b.unit === null
+            ? -1
+            : a.unit.localeCompare(b.unit)),
     );
 }
 
@@ -406,6 +422,7 @@ function buildUnitGroup(
     .sort((left, right) => left.startedAt.localeCompare(right.startedAt));
 
   return {
+    harness: metrics[0]!.harness,
     unit,
     runs,
     summary: buildSummary(runs),

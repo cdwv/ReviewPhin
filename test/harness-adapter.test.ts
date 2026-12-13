@@ -38,6 +38,7 @@ describe("shared harness sessions", () => {
     expect(close).toHaveBeenCalledOnce();
     const log = await readLog();
     expect(log.harness).toBe("test.fixture");
+    expect(log.evidence?.results[0]?.content).toBe("fixture.started");
     expect(log.events).toEqual([
       { type: "fixture.started", payload: { count: 7 } },
     ]);
@@ -50,6 +51,66 @@ describe("shared harness sessions", () => {
       summarizeHarnessSession({ ...log, harness: "unknown" }, [adapter]),
     ).toBeNull();
   });
+
+  it.for(["setup", "vision discovery", "session", "cleanup"])(
+    "bounds %s and disposes late sessions",
+    async (phase, { onTestFinished }) => {
+      const { root, adapter, spec, runtime, close, send } =
+        await setupHarness();
+      onTestFinished(() => rm(root, { recursive: true, force: true }));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const deferred = () => {
+        let resolve!: () => void;
+        const promise = new Promise<void>((done) => {
+          resolve = done;
+        });
+        return { resolve, promise };
+      };
+      const started = deferred();
+      const gate = deferred();
+      const hang = async () => {
+        started.resolve();
+        await gate.promise;
+      };
+      const open = adapter.openSession;
+      let opening: AbortSignal | undefined;
+      adapter.openSession = async (input) => {
+        opening = input.signal;
+        if (phase === "setup") await hang();
+        const session = await open(input);
+        if (phase === "vision discovery")
+          session.getVisionSupport = async () => {
+            await hang();
+            return null;
+          };
+        return session;
+      };
+      send.mockImplementation(async () => {
+        if (phase === "session") await hang();
+        return { messageId: "ok", requestId: null, content: '{"valid":true}' };
+      });
+      if (phase === "cleanup") close.mockImplementation(hang);
+      const run = runtime.run({
+        ...spec,
+        attachments: [{ type: "file", path: "picture.png" }],
+      });
+      const result =
+        phase === "cleanup"
+          ? expect(run).resolves.toMatchObject({ parsed: { valid: true } })
+          : expect(run).rejects.toThrow(phase + " deadline exceeded");
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(61000);
+      await result;
+      if (phase === "setup") expect(opening?.aborted).toBe(true);
+      gate.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(close).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 
   it("rejects undeclared and deprecated usage units during replay", async ({
     onTestFinished,

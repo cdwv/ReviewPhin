@@ -32,12 +32,15 @@ export async function setupHarness() {
     catalogSource: "test",
     logDirectoryName: "fixture",
     metricsName: "test.fixture",
+    profile: {
+      schema: z.strictObject({
+        region: z.string().optional(),
+        temperature: z.coerce.number().min(0).max(1).optional(),
+      }),
+    },
     capabilities: {
       nativeSubagents: false,
       repositoryTools: ["view"],
-      providerBaseUrl: false,
-      providerTypes: [],
-      wireApis: [],
     },
     listModels: async () => [],
     async openSession({ onEvent }) {
@@ -49,6 +52,10 @@ export async function setupHarness() {
         close,
       };
     },
+    summarizeEvidence: (events) => ({
+      calls: [],
+      results: [{ toolCallId: null, content: events[0]!.type }],
+    }),
     summarizeMetrics: ({ prompt, events }) => ({
       promptChars: prompt.length,
       assistantCalls: events.length,

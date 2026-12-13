@@ -524,6 +524,7 @@ export class SqliteStoreDatabase {
           INSERT INTO model_profiles (
             name,
             harness,
+            harness_config_json,
             provider_base_url,
             provider_type,
             wire_api,
@@ -537,9 +538,10 @@ export class SqliteStoreDatabase {
             created_at,
             updated_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(name) DO UPDATE SET
             harness = excluded.harness,
+            harness_config_json = excluded.harness_config_json,
             provider_base_url = excluded.provider_base_url,
             provider_type = excluded.provider_type,
             wire_api = excluded.wire_api,
@@ -556,6 +558,7 @@ export class SqliteStoreDatabase {
         .run(
           input.name,
           resolvedInput.harness,
+          resolvedInput.harnessConfigJson,
           resolvedInput.providerBaseUrl,
           resolvedInput.providerType,
           resolvedInput.wireApi,
@@ -1671,6 +1674,7 @@ export class SqliteStoreDatabase {
     return this.upsertModelProfile({
       name: entity.name,
       harness: entity.harness,
+      harnessConfigJson: entity.harnessConfigJson,
       providerBaseUrl: entity.providerBaseUrl,
       providerType: entity.providerType,
       wireApi: entity.wireApi,
@@ -3191,6 +3195,7 @@ function mapModelProfileRow(row: Row): ModelProfileRecord {
   return {
     name: asString(row.name),
     harness: asNullableString(row.harness),
+    harnessConfigJson: asNullableString(row.harness_config_json),
     providerBaseUrl: asNullableString(row.provider_base_url),
     providerType: asNullableProviderType(row.provider_type),
     wireApi: asNullableWireApi(row.wire_api),

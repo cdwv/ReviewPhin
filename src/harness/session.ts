@@ -1,3 +1,4 @@
+import { bounded, SETUP_TIMEOUT_MS, CLEANUP_TIMEOUT_MS } from "./deadlines.js";
 import { join } from "node:path";
 
 import type { Logger } from "pino";
@@ -27,7 +28,6 @@ import type {
 } from "./types.js";
 
 const STRUCTURED_OUTPUT_CORRECTION_LIMIT = 2;
-
 export class HarnessStructuredOutputError extends Error {
   public readonly lastParseError: HarnessRunParseError;
 
@@ -137,24 +137,34 @@ export class HarnessSessionRuntime {
           gitReadonly: spec.gitReadonly,
         },
       );
-      const session = await adapter.openSession({
-        spec: {
-          modelConfig: spec.modelConfig,
-          workingDirectory: spec.workingDirectory,
-          model: spec.model,
-          reasoningEffort: spec.reasoningEffort,
+      const session = await bounded(
+        "setup",
+        SETUP_TIMEOUT_MS,
+        async (signal) => {
+          const opened = await adapter.openSession({
+            signal,
+            spec: {
+              modelConfig: spec.modelConfig,
+              workingDirectory: spec.workingDirectory,
+              model: spec.model,
+              reasoningEffort: spec.reasoningEffort,
+            },
+            roles: nativeSubagents
+              ? resolveHarnessSubagents(spec.subagents, tools.enabledToolIds)
+              : [],
+            agent: nativeSubagents ? spec.agent : undefined,
+            ...tools,
+            customizations: customizations ?? null,
+            logger: this.logger,
+            onEvent(event) {
+              if (!signal.aborted) runLog.appendEvent(event);
+            },
+          });
+          // Adapters may finish after cancellation, even if they ignore the signal.
+          if (signal.aborted) await this.closeSession(opened);
+          return opened;
         },
-        roles: nativeSubagents
-          ? resolveHarnessSubagents(spec.subagents, tools.enabledToolIds)
-          : [],
-        agent: nativeSubagents ? spec.agent : undefined,
-        ...tools,
-        customizations: customizations ?? null,
-        logger: this.logger,
-        onEvent(event) {
-          runLog.appendEvent(event);
-        },
-      });
+      );
       harnessSessionKey = session.sessionKey;
       runLog.setSessionId(session.sessionKey);
       try {
@@ -181,13 +191,18 @@ export class HarnessSessionRuntime {
           if (startedAt >= deadlineAt)
             throw new Error("Harness session deadline exceeded");
           const eventStartIndex = events.length;
-          const response = await session.send({
-            prompt,
-            deadlineAt,
-            ...(attempt === 1 && preparedInput.attachments?.length
-              ? { attachments: preparedInput.attachments }
-              : {}),
-          });
+          const response = await bounded(
+            "session",
+            deadlineAt - startedAt,
+            () =>
+              session.send({
+                prompt,
+                deadlineAt,
+                ...(attempt === 1 && preparedInput.attachments?.length
+                  ? { attachments: preparedInput.attachments }
+                  : {}),
+              }),
+          );
           runLog.setResponse(response);
           const structuredResponse = parseHarnessStructuredResponse(
             response?.content,
@@ -237,7 +252,7 @@ export class HarnessSessionRuntime {
           "Harness structured output recovery ended unexpectedly",
         );
       } finally {
-        await session.close();
+        await this.closeSession(session);
       }
     } catch (error) {
       caughtError = error;
@@ -264,6 +279,13 @@ export class HarnessSessionRuntime {
           );
         }
       }
+      if (adapter.summarizeEvidence) {
+        try {
+          runLog.setEvidence(adapter.summarizeEvidence(events));
+        } catch (err) {
+          this.logger.warn({ err }, "Could not summarize harness evidence");
+        }
+      }
       const logPath = await flushRunLog(runLog, this.logger);
       if (caughtError) {
         this.logger.error(
@@ -271,6 +293,16 @@ export class HarnessSessionRuntime {
           "harness session failed",
         );
       }
+    }
+  }
+
+  private async closeSession(session: HarnessSession) {
+    try {
+      await bounded("cleanup", CLEANUP_TIMEOUT_MS, (signal) =>
+        session.close(signal),
+      );
+    } catch (err) {
+      this.logger.warn({ err }, "Failed to close harness session");
     }
   }
 
@@ -308,7 +340,9 @@ export class HarnessSessionRuntime {
       attachmentRequiresVision(attachment),
     );
 
-    const vision = await session.getVisionSupport(spec.model);
+    const vision = await bounded("vision discovery", SETUP_TIMEOUT_MS, () =>
+      session.getVisionSupport(spec.model),
+    );
     if (!vision) return { prompt: spec.prompt, attachments: spec.attachments };
     const selectedModelId = vision.model;
     if (!vision.supported) {

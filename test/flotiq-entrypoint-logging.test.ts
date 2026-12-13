@@ -71,6 +71,9 @@ vi.mock("../src/storage/adapters/flotiq/migrations/v008.js", () => ({
   default: ensureV008CtdsExistMock,
 }));
 
+vi.mock("../src/storage/adapters/flotiq/migrations/v009.js", () => ({
+  default: vi.fn(),
+}));
 import { createStorageProvider } from "../src/storage/adapters/flotiq/entrypoint.js";
 
 describe("Flotiq storage provider logging", () => {
@@ -152,6 +155,7 @@ describe("Flotiq storage provider logging", () => {
         "v006",
         "v007",
         "v008",
+        "v009",
       ],
     });
   });
@@ -170,16 +174,18 @@ describe("Flotiq storage provider logging", () => {
     await provider.prepare();
     expect(createMigrationMock).toHaveBeenCalledWith({ name: "v008" });
     listMigrationsMock.mockResolvedValue({
-      data: [...previous, { name: "v008" }],
+      data: [...previous, { name: "v008" }, { name: "v009" }],
     });
     await provider.prepare();
     expect(ensureV008CtdsExistMock).toHaveBeenCalledTimes(2);
-    expect(createMigrationMock).toHaveBeenCalledOnce();
-    await provider
-      .createStores()
-      .modelProfiles.patch({ id: "profile", value: { harness: null } });
+    expect(createMigrationMock).toHaveBeenCalledTimes(2);
+    await provider.createStores().modelProfiles.patch({
+      id: "profile",
+      value: { harness: null, harnessConfigJson: null },
+    });
     expect(patchModelProfileMock).toHaveBeenCalledWith("profile", {
       harness: "",
+      harnessConfigJson: "",
     });
   });
 

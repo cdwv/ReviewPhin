@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { z } from "zod";
-import { defaultHarnessCatalog } from "./harness/selection.js";
+import { defaultHarnessCatalog, registeredHarnesses } from "./harness/index.js";
 
 export const modelProfileNameSchema = z
   .string()
@@ -67,10 +67,6 @@ const envSchema = z.object({
     .int()
     .positive()
     .default(5_000),
-  COPILOT_SDK_LOG_LEVEL: z
-    .enum(["none", "error", "warning", "info", "debug", "all"])
-    .optional(),
-  COPILOT_CLI_PATH: z.string().min(1).optional(),
   REVIEWPHIN_ALLOW_BOT_INDEXING: z.enum(["true", "false"]).default("false"),
   REVIEWPHIN_BOT_INDEXING_ALLOWED_HOSTS: z.preprocess(
     (value) =>
@@ -103,9 +99,7 @@ export interface AppConfig {
   harnessTimeoutMs: number;
   memoryEnabled: boolean;
   maxPromptMemoryChars: number;
-  copilotSdkLogLevel?:
-    "none" | "error" | "warning" | "info" | "debug" | "all" | undefined;
-  copilotCliPath?: string | undefined;
+  harnessSettings?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   allowBotIndexing: boolean;
   botIndexingAllowedHosts: string[];
 }
@@ -133,8 +127,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       env.REVIEWPHIN_HARNESS_TIMEOUT_MS ?? env.COPILOT_TIMEOUT_MS,
     REVIEWPHIN_MEMORY_ENABLED: env.REVIEWPHIN_MEMORY_ENABLED?.toLowerCase(),
     REVIEWPHIN_MAX_PROMPT_MEMORY_CHARS: env.REVIEWPHIN_MAX_PROMPT_MEMORY_CHARS,
-    COPILOT_SDK_LOG_LEVEL: env.COPILOT_SDK_LOG_LEVEL,
-    COPILOT_CLI_PATH: env.COPILOT_CLI_PATH,
     REVIEWPHIN_ALLOW_BOT_INDEXING:
       env.REVIEWPHIN_ALLOW_BOT_INDEXING?.toLowerCase(),
     REVIEWPHIN_BOT_INDEXING_ALLOWED_HOSTS:
@@ -163,8 +155,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     harnessTimeoutMs: parsedEnv.REVIEWPHIN_HARNESS_TIMEOUT_MS,
     memoryEnabled: parsedEnv.REVIEWPHIN_MEMORY_ENABLED === "true",
     maxPromptMemoryChars: parsedEnv.REVIEWPHIN_MAX_PROMPT_MEMORY_CHARS,
-    copilotSdkLogLevel: parsedEnv.COPILOT_SDK_LOG_LEVEL,
-    copilotCliPath: parsedEnv.COPILOT_CLI_PATH,
+    harnessSettings: Object.fromEntries(
+      registeredHarnesses.map((entry) => [
+        entry.id,
+        entry.environment.parse(env),
+      ]),
+    ),
     allowBotIndexing: parsedEnv.REVIEWPHIN_ALLOW_BOT_INDEXING === "true",
     botIndexingAllowedHosts: parseHostList(
       parsedEnv.REVIEWPHIN_BOT_INDEXING_ALLOWED_HOSTS,

@@ -46,6 +46,7 @@ describe("storage runtime", () => {
         "sqlite:0012_v6_session_metrics",
         "sqlite:0013_v7_interaction_batches",
         "sqlite:0014_v8_model_profile_harness",
+        "sqlite:0015_v9_harness_config",
       ]);
     } finally {
       await runtime.provider.close();

@@ -1,3 +1,4 @@
+import ensureV009CtdsExist from "./migrations/v009.js";
 import { Flotiq } from "@flotiq/flotiq-api-sdk";
 import type {
   CodeReviewSnapshotHydrated,
@@ -142,7 +143,7 @@ export function createStorageProvider(
       return "flotiq";
     },
     getSupportedStorageContract() {
-      return "storage-v008";
+      return "storage-v009";
     },
     async open() {
       // Flotiq is accessed over HTTP, so there is no persistent connection.
@@ -187,6 +188,11 @@ export function createStorageProvider(
           ensureV008CtdsExist(
             parsedEnv.FLOTIQ_API_KEY,
             flotiqClient,
+            logger?.child({ component: "migrations" }),
+          ),
+        v009: () =>
+          ensureV009CtdsExist(
+            parsedEnv.FLOTIQ_API_KEY,
             logger?.child({ component: "migrations" }),
           ),
       };
@@ -283,6 +289,7 @@ function createStores(flotiqClient: Flotiq, logger?: Logger): StorageStores {
     toRemote: mapModelProfileEntity,
     emptyStringNullFields: [
       "harness",
+      "harnessConfigJson",
       "providerBaseUrl",
       "providerType",
       "wireApi",
@@ -499,6 +506,7 @@ function mapModelProfileRecord(entity: ModelProfile): ModelProfileRecord {
   return {
     name: readString(entity, "name") ?? readString(entity, "id") ?? "",
     harness: readNullableString(entity, "harness"),
+    harnessConfigJson: readNullableString(entity, "harnessConfigJson"),
     providerBaseUrl: readNullableString(entity, "providerBaseUrl"),
     providerType: readNullableProviderType(entity, "providerType"),
     wireApi: readNullableWireApi(entity, "wireApi"),
@@ -531,6 +539,7 @@ function mapModelProfileEntity(
     id: entity.name,
     name: entity.name,
     harness: entity.harness,
+    harnessConfigJson: entity.harnessConfigJson,
     providerBaseUrl: entity.providerBaseUrl,
     providerType: entity.providerType,
     wireApi: entity.wireApi,

@@ -1,3 +1,4 @@
+import type { HarnessOptions } from "./profile.js";
 import type { ZodIssue, ZodType } from "zod";
 import type { ProjectMemoryBackend } from "../memory/backend.js";
 import type { ModelReasoningEffort } from "../storage/contract/index.js";
@@ -56,6 +57,7 @@ export type HarnessEvent = { type: string; [key: string]: unknown };
 
 export interface HarnessModelConfig {
   harness: string;
+  harnessOptions?: HarnessOptions;
   harnessSource: "profile" | "default";
   modelProfileName: string | null;
   selectionSource: HarnessSelectionSource;

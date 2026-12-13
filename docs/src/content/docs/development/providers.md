@@ -27,6 +27,16 @@ Built-ins:
 
 Custom providers are loaded from `STORAGE_PROVIDER_MODULE`. To add one, see [custom storage adapters](../custom-storage/).
 
+## Model harnesses
+
+ReviewPhin ships one built-in harness, Copilot. To add a harness, implement `HarnessAdapter` under `src/harness/` and register a definition in `src/harness/index.ts`. Keep the definition free of SDK imports so CLI help and stored reports work offline.
+
+- Choose stable, unique IDs for profile selection, stored run providers, metrics and log directories. Only one adapter can read unmarked historical logs.
+- Declare deployment environment fields separately from the profile schema. Profile keys become CLI flags. Use public scalar values that round-trip through JSON, and keep credentials in `authToken`. Define which settings determine the credential destination. By default changing any setting requires a new token decision.
+- Declare supported tools, native subagent support, catalog availability and usage units. Keep SDK event parsing, model discovery, tool translation and process shutdown inside the adapter. Honor cancellation during startup and cleanup. The runtime budgets 60 seconds each for startup, model discovery and vision discovery and 10 seconds for cleanup. Response deadlines start after setup.
+- Use the same metrics summarizer for live and replayed sessions. Supply `summarizeEvidence` for portable benchmark instructions, tool calls and results when native event formats differ. Exclude credentials from this evidence.
+- Exercise the adapter with the fake harness examples in `test/harness-profiles.test.ts`, `test/harness-adapter.test.ts` and `test/harness-review-provider.test.ts`. Cover profile changes, interrupted sessions, live accounting and log replay.
+
 ## The shared rule
 
 Providers can hide native platform details, but they must preserve ReviewPhin's semantic contracts:

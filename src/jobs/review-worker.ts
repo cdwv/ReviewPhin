@@ -352,6 +352,7 @@ export class ReviewWorker {
     context.assertOwned();
 
     let checkpoint: BatchCheckpoint | null = null;
+    let checkpointProvider: string | null = null;
     let interactionRunId: string | null = null;
     let runArtifacts: InteractionRunArtifacts | null = null;
     const workspacesToCleanup: PlatformMaterializedWorkspace[] = [];
@@ -378,6 +379,7 @@ export class ReviewWorker {
           order: [{ field: "startedAt", direction: "desc" }],
         });
         const saved = attempts.find((attempt) => attempt.repliesJson !== null);
+        checkpointProvider = saved?.provider ?? null;
         if (saved?.repliesJson)
           checkpoint = batchCheckpointSchema.parse(
             JSON.parse(saved.repliesJson),
@@ -442,6 +444,19 @@ export class ReviewWorker {
       const reviewProvider = this.reviewProviderFactory.createProvider(
         resolvedProviderConfig,
       );
+      // Legacy checkpoints only have the provider persisted on their run.
+      // Refuse the retry before creating a run or copying publication state.
+      if (checkpoint) {
+        if (
+          checkpoint.harness
+            ? checkpoint.harness !== resolvedProviderConfig.harness
+            : checkpointProvider !== reviewProvider.name
+        )
+          throw new ModelProfileConfigurationError(
+            "Cannot resume this batch with a different harness. Restore the original harness before retrying.",
+          );
+        checkpoint.harness = resolvedProviderConfig.harness;
+      }
       const chatterRunner = this.chatterRunnerFactory.createRunner(
         resolvedProviderConfig,
       );
@@ -679,6 +694,7 @@ export class ReviewWorker {
           );
         checkpoint ??= {
           version: 2,
+          harness: resolvedProviderConfig.harness,
           headSha: job.headSha,
           requestIds: requests.map((r) => r.id),
           routing,

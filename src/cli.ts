@@ -1,3 +1,12 @@
+import type { ModelProfileRecord } from "./storage/contract/index.js";
+import {
+  harnessHelp,
+  validateProfileFlags,
+  readHarnessFlags,
+} from "./cli/harness-options.js";
+import type { HarnessDefinition } from "./harness/adapter.js";
+import { profileOptions, type HarnessOptions } from "./harness/profile.js";
+import type { ProfileUpdate } from "./storage/model-profile-upsert.js";
 import { access, readFile, rm } from "node:fs/promises";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join, resolve } from "node:path";
@@ -55,7 +64,6 @@ import type {
   StoreListOrder,
   TenantDeletionSummary,
   TenantRecord,
-  UpsertModelProfileInput,
 } from "./storage/contract/index.js";
 import {
   getPlatforms,
@@ -101,6 +109,7 @@ import {
 } from "./cli/output.js";
 
 export interface CliDependencies extends CliOutputDependencies {
+  readonly harnessDefinitions?: readonly HarnessDefinition[];
   readonly createHarnessCatalog?: typeof createHarnessCatalog | undefined;
 }
 
@@ -133,6 +142,7 @@ export interface PlatformConnectionCliResult {
 export interface ModelProfileCliResult {
   readonly harness: string | null;
   readonly effectiveHarness: string;
+  readonly harnessOptions: HarnessOptions;
   readonly name: string;
   readonly providerBaseUrl: string | null;
   readonly providerType: string | null;
@@ -178,9 +188,6 @@ const tenantProfileSchema = tenantLookupBaseSchema
 const modelProfileSchema = z.object({
   harness: z.string().trim().min(1).optional(),
   name: modelProfileNameSchema,
-  providerBaseUrl: z.string().url().optional(),
-  providerType: z.enum(["openai", "azure", "anthropic"]).optional(),
-  wireApi: z.enum(["completions", "responses"]).optional(),
   authToken: z.string().min(1).optional(),
   reviewModel: z.string().min(1).optional(),
   textGenerationModel: z.string().min(1).optional(),
@@ -193,20 +200,6 @@ const modelProfileSchema = z.object({
   isDefault: z.boolean().optional(),
   databasePath: z.string().min(1).optional(),
 });
-
-const clearableModelProfileFields = [
-  "harness",
-  "base-url",
-  "provider-type",
-  "wire-api",
-  "auth-token",
-  "review-model",
-  "text-generation-model",
-  "routing-model",
-  "routing-reasoning-effort",
-  "review-reasoning-effort",
-  "text-generation-reasoning-effort",
-] as const;
 
 const modelProfileLookupSchema = z.object({
   name: modelProfileNameSchema,
@@ -714,7 +707,12 @@ async function runCliCommand(
   );
 
   if (options.help === true || options.help === "true") {
-    printHelp(positionals);
+    printHelp(
+      positionals,
+      true,
+      dependencies.harnessDefinitions,
+      resource === "model-profile" ? options.harness : undefined,
+    );
     return 0;
   }
 
@@ -1213,6 +1211,8 @@ async function runCliCommand(
     });
   }
 
+  if (resource === "model-profile" && action && action !== "add")
+    validateProfileFlags(action, options);
   const loadCatalog = dependencies.createHarnessCatalog ?? createHarnessCatalog;
   if (resource === "model-profile" && action === "check") {
     const catalog = await loadCatalog(config);
@@ -1272,13 +1272,9 @@ async function runCliCommand(
 
   if (resource === "model-profile" && action === "add") {
     const catalog = await loadCatalog(config);
-    assertNoConflictingModelProfileFieldOptions(options);
     const profile = modelProfileSchema.parse({
       harness: options.harness,
       name: options.name,
-      providerBaseUrl: options["base-url"],
-      providerType: options["provider-type"],
-      wireApi: options["wire-api"],
       authToken: options["auth-token"],
       reviewModel: options["review-model"],
       textGenerationModel: options["text-generation-model"],
@@ -1298,6 +1294,17 @@ async function runCliCommand(
       const existingProfile = await storage.stores.modelProfiles.get(
         profile.name,
       );
+      const selected = requireHarness(
+        catalog.adapters,
+        (upsertInput.harness === undefined
+          ? existingProfile?.harness
+          : upsertInput.harness) ?? catalog.defaultHarness,
+        profile.name,
+      );
+      upsertInput.harnessOptions = readHarnessFlags(selected, options);
+      upsertInput.clearHarnessOptions = isTrueOption(
+        options["clear-harness-options"],
+      );
       const effectiveProfile = resolveModelProfileUpsertInput(
         existingProfile,
         upsertInput,
@@ -1308,11 +1315,7 @@ async function runCliCommand(
         isTrueOption(options["ignore-missing-model"]),
         {
           output: output(),
-          adapter: requireHarness(
-            catalog.adapters,
-            effectiveProfile.harness ?? catalog.defaultHarness,
-            effectiveProfile.name,
-          ),
+          adapter: selected,
         },
       );
       const savedProfile = await storage.upsertModelProfile(
@@ -1320,7 +1323,11 @@ async function runCliCommand(
         catalog,
       );
       const result = {
-        ...summarizeModelProfile(savedProfile, config.defaultHarness),
+        ...summarizeModelProfile(
+          savedProfile,
+          catalog.defaultHarness,
+          catalog.adapters,
+        ),
         modelValidation,
       };
       output().result(result, {
@@ -1340,7 +1347,11 @@ async function runCliCommand(
         ],
       });
       const result = profiles.map((profile) =>
-        summarizeModelProfile(profile, config.defaultHarness),
+        summarizeModelProfile(
+          profile,
+          config.defaultHarness,
+          dependencies.harnessDefinitions,
+        ),
       );
       output().result(result, {
         pretty:
@@ -1380,7 +1391,11 @@ async function runCliCommand(
 
       const result = {
         removed: true,
-        ...summarizeModelProfile(removedProfile, config.defaultHarness),
+        ...summarizeModelProfile(
+          removedProfile,
+          config.defaultHarness,
+          dependencies.harnessDefinitions,
+        ),
       };
       output().result(result, {
         pretty: formatModelProfileSummary("Model profile removed.", result),
@@ -1413,6 +1428,7 @@ async function runCliCommand(
       const result = summarizeModelProfile(
         updatedProfile,
         config.defaultHarness,
+        dependencies.harnessDefinitions,
       );
       output().result(result, {
         pretty: formatModelProfileSummary(
@@ -1518,7 +1534,18 @@ async function runCliCommand(
         from: options.from,
         to: options.to,
       });
+      const selected = options.harness;
+      if (
+        selected !== undefined &&
+        (typeof selected !== "string" || !selected.trim())
+      )
+        throw new Error("--harness requires an ID");
+      const harness =
+        (dependencies.harnessDefinitions ?? registeredHarnesses).find(
+          (entry) => entry.id === selected,
+        )?.metricsName ?? selected;
       const result = await loadMetricsSessions(storage, {
+        ...(harness ? { harness } : {}),
         connection:
           typeof options.connection === "string" ? options.connection : null,
         ...range,
@@ -1528,8 +1555,18 @@ async function runCliCommand(
         pretty:
           result.units.length === 0
             ? output().style("muted", "No stored harness metrics found.")
-            : formatMetricsSessionsResult(result, true, allSessions),
-        plain: formatMetricsSessionsResult(result, false, allSessions),
+            : formatMetricsSessionsResult(
+                result,
+                true,
+                allSessions,
+                dependencies.harnessDefinitions,
+              ),
+        plain: formatMetricsSessionsResult(
+          result,
+          false,
+          allSessions,
+          dependencies.harnessDefinitions,
+        ),
       });
       return 0;
     });
@@ -1565,7 +1602,9 @@ async function runCliCommand(
 
 export function parseCliArgs(argv: string[]): ParsedCliArgs {
   const positionals: string[] = [];
-  const options: Record<string, string | boolean> = {};
+  const options: Record<string, string | boolean> = Object.create(
+    null,
+  ) as Record<string, string | boolean>;
 
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
@@ -1594,7 +1633,9 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     }
 
     const option = token.slice(2);
-    const [key, inlineValue] = option.split("=", 2);
+    const equals = option.indexOf("=");
+    const key = equals < 0 ? option : option.slice(0, equals);
+    const inlineValue = equals < 0 ? undefined : option.slice(equals + 1);
     if (!key) {
       continue;
     }
@@ -1679,6 +1720,8 @@ export function detectCliCommand(
 function printHelp(
   positionals: string[] = [],
   fallbackToAllCommands = true,
+  definitions: readonly HarnessDefinition[] = registeredHarnesses,
+  selected?: string | boolean,
 ): boolean {
   const cliCommand = detectCliCommand();
   const platforms = getPlatforms(createLogger("silent", output().stderr));
@@ -1751,7 +1794,8 @@ function printHelp(
     "tenant set-profile (--tenant-id <id> | --key <key>) --model-profile <name> [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "tenant clear-profile (--tenant-id <id> | --key <key>) [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "tenant remove (--tenant-id <id> | --key <key>) [--sqlite-database-path <path>] [--storage-provider-module <module>] [--workspace-root <path>] [--run-log-dir <path>] [--yes]",
-    "model-profile add --name <name> [--harness <id> | --clear-harness] [--base-url <url>] [--clear-base-url] [--provider-type <type>] [--clear-provider-type] [--wire-api <mode>] [--clear-wire-api] [--auth-token <token>] [--clear-auth-token] [--review-model <name>] [--clear-review-model] [--text-generation-model <name>] [--clear-text-generation-model] [--review-reasoning-effort <low|medium|high|xhigh>] [--clear-review-reasoning-effort] [--text-generation-reasoning-effort <low|medium|high|xhigh>] [--clear-text-generation-reasoning-effort] [--routing-model <name>] [--clear-routing-model] [--routing-reasoning-effort <low|medium|high|xhigh>] [--clear-routing-reasoning-effort] [--default] [--ignore-missing-model] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
+    "model-profile add --name <name> [--harness <id> | --clear-harness] [--clear-harness-options] [--auth-token <token>] [--clear-auth-token] [--review-model <name>] [--clear-review-model] [--text-generation-model <name>] [--clear-text-generation-model] [--review-reasoning-effort <low|medium|high|xhigh>] [--clear-review-reasoning-effort] [--text-generation-reasoning-effort <low|medium|high|xhigh>] [--clear-text-generation-reasoning-effort] [--routing-model <name>] [--clear-routing-model] [--routing-reasoning-effort <low|medium|high|xhigh>] [--clear-routing-reasoning-effort] [--default] [--ignore-missing-model] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
+    ...harnessHelp(definitions, selected),
     "model-profile available-models [--model-profile <name> | [--harness <id>] [--auth-token <token>]] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "model-profile check [--name <name>] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "model-profile list [--sqlite-database-path <path>] [--storage-provider-module <module>]",
@@ -1762,7 +1806,7 @@ function printHelp(
     "mr describe (--tenant-id <id> | --key <key>) --code-review-id <id> [--current-interaction-job-id <id>] [--trigger-comment-id <id> --trigger-comment-action <create|update> [--trigger-comment-updated-at <iso>] [--trigger-comment-body <text>]] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "mr report --key <tenant-key> [--from <YYYY-MM-DD>] [--latest | --limit <count>] [--code-review-id <id> | --code-review <id>] [--trigger-type <manual-review|direct-mention|follow-up-comment|summary-follow-up> | --type <type>] [--publication-mode <publish|no-publish>] [--report <path> | -r <path>] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "mr review (--tenant-id <id> | --key <tenant-key>) (--trigger-comment-url <url> | --trigger-comment-id <id> | --trigger-text <text> | --trigger-text-file <path>) [--code-review-id <id>] [--force-new] [--watch | --no-watch] [--no-publish | --no-comment] [--report <path> | -r <path>] [--sqlite-database-path <path>] [--storage-provider-module <module>] [--run-log-dir <path>]",
-    "metrics sessions [--connection <name>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--all-sessions] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
+    "metrics sessions [--harness <id>] [--connection <name>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--all-sessions] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "metrics collect [--run-log-dir <path>] [--dry-run] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
   );
 
@@ -3458,12 +3502,7 @@ function formatStorageMigrationSummary(
 function buildModelProfileUpsertInput(
   options: Record<string, string | boolean>,
   profile: z.infer<typeof modelProfileSchema>,
-): UpsertModelProfileInput {
-  const clearBaseUrl = isTrueOption(options["clear-base-url"]);
-  const clearProviderType =
-    clearBaseUrl || isTrueOption(options["clear-provider-type"]);
-  const clearWireApi = clearBaseUrl || isTrueOption(options["clear-wire-api"]);
-
+): ProfileUpdate {
   return {
     name: profile.name,
     ...(isTrueOption(options["clear-harness"])
@@ -3471,18 +3510,6 @@ function buildModelProfileUpsertInput(
       : profile.harness
         ? { harness: profile.harness }
         : {}),
-    ...(clearBaseUrl ? { providerBaseUrl: null } : {}),
-    ...("base-url" in options && !clearBaseUrl
-      ? { providerBaseUrl: profile.providerBaseUrl ?? null }
-      : {}),
-    ...(clearProviderType ? { providerType: null } : {}),
-    ...("provider-type" in options && !clearProviderType
-      ? { providerType: profile.providerType ?? null }
-      : {}),
-    ...(clearWireApi ? { wireApi: null } : {}),
-    ...("wire-api" in options && !clearWireApi
-      ? { wireApi: profile.wireApi ?? null }
-      : {}),
     ...(isTrueOption(options["clear-auth-token"]) ? { authToken: null } : {}),
     ...("auth-token" in options && !isTrueOption(options["clear-auth-token"])
       ? { authToken: profile.authToken ?? null }
@@ -3538,31 +3565,29 @@ function isTrueOption(value: string | boolean | undefined): boolean {
   return value === true || value === "true";
 }
 
-interface ModelProfileOutput {
-  harness: string | null;
-  name: string;
-  providerBaseUrl: string | null;
-  providerType: string | null;
-  wireApi: string | null;
-  reviewModel: string | null;
-  textGenerationModel: string | null;
-  reviewReasoningEffort: string | null;
-  textGenerationReasoningEffort: string | null;
-  routingModel: string | null;
-  routingReasoningEffort: string | null;
-  isDefault: boolean;
-  authToken: string | null;
-}
-
 type SafeModelProfileOutput = ModelProfileCliResult;
 
 function summarizeModelProfile(
-  profile: ModelProfileOutput,
+  profile: ModelProfileRecord,
   defaultHarness: string,
+  definitions: readonly HarnessDefinition[] = registeredHarnesses,
 ): SafeModelProfileOutput {
+  const definition = definitions.find(
+    (d) => d.id === (profile.harness ?? defaultHarness),
+  );
+  let harnessOptions: HarnessOptions = {};
+  if (definition) {
+    try {
+      const options = profileOptions(profile, definition);
+      harnessOptions = definition.profile.describe?.(options) ?? options;
+    } catch {
+      // Invalid or retired profiles remain listable and removable. Never show raw JSON.
+    }
+  }
   return {
     harness: profile.harness,
     effectiveHarness: profile.harness ?? defaultHarness,
+    harnessOptions,
     name: profile.name,
     providerBaseUrl: profile.providerBaseUrl,
     providerType: profile.providerType,
@@ -3594,12 +3619,9 @@ function formatModelProfileValues(
     ["name", _plain ? profile.name : output().style("strong", profile.name)],
     ["harness", profile.harness ?? "default"],
     ["effectiveHarness", profile.effectiveHarness],
-    ["providerBaseUrl", profile.providerBaseUrl],
-    ["providerType", profile.providerType ?? "native"],
-    [
-      "wireApi",
-      profile.providerBaseUrl ? (profile.wireApi ?? "responses") : "native",
-    ],
+    ...Object.entries(profile.harnessOptions).map(
+      ([field, value]) => [field, value] as const,
+    ),
     ["routingModel", profile.routingModel ?? "inherit chatter model"],
     [
       "routingReasoningEffort",
@@ -3659,35 +3681,14 @@ function formatModelProfileTable(
       },
       {
         header: "PROVIDER",
-        value: (profile) => profile.providerType ?? "native",
+        value: (profile) =>
+          profile.providerType ?? (profile.providerBaseUrl ? "custom" : null),
         priority: 2,
       },
     ],
     output().columns,
     prettyTableStyles(),
   );
-}
-
-function assertNoConflictingModelProfileFieldOptions(
-  options: Record<string, string | boolean>,
-): void {
-  for (const field of clearableModelProfileFields) {
-    const clearOption = `clear-${field}`;
-    if (!(field in options) || !(clearOption in options)) {
-      continue;
-    }
-
-    throw new Error(`Cannot use --${field} and --${clearOption} together`);
-  }
-
-  if (
-    "clear-base-url" in options &&
-    ("provider-type" in options || "wire-api" in options)
-  ) {
-    throw new Error(
-      "Cannot combine --clear-base-url with --provider-type or --wire-api",
-    );
-  }
 }
 
 async function collectTenantArtifactSummary(
@@ -3881,12 +3882,16 @@ function formatMetricsSessionsResult(
   result: MetricsSessionsResult,
   includeCharts: boolean,
   allSessions: boolean,
+  definitions: readonly HarnessDefinition[] = registeredHarnesses,
 ): string {
   return result.units
     .map((group) =>
       formatMetricsUnitGroup(
         group,
-        usagePresentation(group.unit, registeredHarnesses),
+        usagePresentation(
+          group.unit,
+          definitions.filter((entry) => entry.metricsName === group.harness),
+        ),
         includeCharts,
         allSessions,
       ),
@@ -3902,6 +3907,7 @@ function formatMetricsUnitGroup(
 ): string {
   const unit = usage.label;
   const sections = [
+    prettyHeading(group.harness),
     ...(allSessions
       ? [
           `${prettyHeading(`${unit} sessions`)}\n${decorateTable(

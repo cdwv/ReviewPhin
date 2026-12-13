@@ -1,3 +1,4 @@
+import { profileOptions } from "../harness/profile.js";
 import type { Logger } from "pino";
 import {
   defaultHarnessCatalog,
@@ -73,8 +74,14 @@ export async function resolveReviewProviderConfig(input: {
     return mapResolvedProfile(defaultProfile, "default", catalog);
   }
 
+  const adapter = requireHarness(
+    catalog.adapters,
+    catalog.defaultHarness,
+    null,
+  );
   return {
-    harness: requireHarness(catalog.adapters, catalog.defaultHarness, null).id,
+    harness: adapter.id,
+    harnessOptions: profileOptions(null, adapter),
     harnessSource: "default",
     modelProfileName: null,
     selectionSource: "fallback",
@@ -108,10 +115,15 @@ function mapResolvedProfile(
   selectionSource: HarnessModelConfig["selectionSource"],
   catalog: HarnessCatalog,
 ): HarnessModelConfig {
-  const adapter = resolveProfileHarness(profile, catalog);
+  const adapter = requireHarness(
+    catalog.adapters,
+    profile.harness ?? catalog.defaultHarness,
+    profile.name,
+  );
 
   return {
     harness: adapter.id,
+    harnessOptions: profileOptions(profile, adapter),
     harnessSource: profile.harness == null ? "default" : "profile",
     modelProfileName: profile.name,
     selectionSource,

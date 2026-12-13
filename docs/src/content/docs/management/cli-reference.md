@@ -288,6 +288,9 @@ Models are sorted by ID. Catalog or authentication failures exit with code 1; JS
 
 ### `model-profile add`
 
+Use `reviewphin model-profile add --help --harness copilot` to see the shared flags and the options declared by Copilot. Updates use the stored pin unless you change or clear it. Unknown flags and conflicting set and clear options fail before model discovery.
+
+
 Create or update a named model profile.
 
 ```bash
@@ -325,9 +328,10 @@ reviewphin model-profile add \
 | ------------------------------------------ | -------- | ----------------------------------------------------------------------------------------------------------------- |
 | `--name`                                   | Yes      | Stable profile name. Used in `--model-profile` flags and `/reviewphin-profile` MR directives.                     |
 | `--harness`                                | No       | Pin the profile to a harness. Only `copilot` is supported. |
+| `--clear-harness-options`                  | No       | Remove all harness-specific settings before applying new ones. To change the destination of a stored token, also pass `--clear-auth-token` or `--auth-token`. |
 | `--clear-harness`                          | No       | Follow `REVIEWPHIN_DEFAULT_HARNESS` instead of keeping a pin. |
-| `--base-url`                               | No       | BYOK provider base URL. Leave unset for native Copilot CLI profiles.                                              |
-| `--provider-type`                          | No       | `openai`, `azure`, or `anthropic`. Required when `--base-url` is set.                                             |
+| `--base-url`                               | No       | HTTP or HTTPS provider base URL without credentials, query parameters or fragments. Leave unset for native Copilot CLI profiles.                                              |
+| `--provider-type`                          | No       | `openai`, `azure`, or `anthropic`. Requires `--base-url`.                                             |
 | `--wire-api`                               | No       | `responses` or `completions`. Defaults to `responses` for BYOK profiles.                                          |
 | `--auth-token`                             | No       | API key for the BYOK provider, or an override GitHub PAT for Copilot profiles. Always masked in CLI output.       |
 | `--review-model`                           | No       | Model identifier for review runs. Required when `--base-url` is set.                                              |
@@ -374,7 +378,7 @@ The command exits nonzero for invalid settings, missing models, or unavailable c
 
 ### `model-profile list`
 
-Print all model profiles. The stored `harness` is `null` in JSON when the profile follows the server default. The `effectiveHarness` field shows which harness the profile will use.
+Print all model profiles. The stored `harness` is `null` in JSON when the profile follows the server default. The `effectiveHarness` field shows which harness the profile will use. The `harnessOptions` field shows its public settings and display defaults.
 
 ```bash
 reviewphin model-profile list
@@ -567,7 +571,7 @@ Historical results that use the former `threadId` name in prior-discussion dispo
 
 Human-readable reports identify the tenant, merge request or pull request, completion time, trigger and publication modes, head SHA, job, and run. Suggested changes show the filename, line range, and replacement. When the stored code-review snapshot contains those lines, the report also shows the exact code being replaced.
 
-With `--output json`, the command returns an array of report objects. Each object contains the stored result and a `suggestedChanges` array with `path`, `startLine`, `endLine`, `replacedText`, and `replacement`. `replacedText` is `null` when the stored diff does not contain the complete suggested range. With `--report`, JSON output instead includes the resolved report path, count, and matching report objects.
+With `--output json`, the command returns an array of report objects. Each object contains the recorded provider, model, profile name, stored result and a `suggestedChanges` array with `path`, `startLine`, `endLine`, `replacedText`, and `replacement`. `replacedText` is `null` when the stored diff does not contain the complete suggested range. With `--report`, JSON output instead includes the resolved report path, count, and matching report objects.
 
 ---
 
@@ -606,7 +610,7 @@ If you provide `--trigger-comment-action`, `--trigger-comment-updated-at`, or `-
 
 ### `metrics sessions`
 
-Print metrics from configured storage. Each harness declares its usage units. Reports group sessions by unit and keep sessions without reported usage separate.
+Print metrics from configured storage. Each harness declares its usage units. Reports group sessions by harness and unit and keep sessions without reported usage separate.
 
 Copilot records only AI credits for new sessions. An explicit zero means the session used no credits. If the SDK omits credit usage, the amount is unknown and token counts are still recorded. Premium requests are deprecated. Historical totals remain available in their own group.
 
@@ -616,6 +620,7 @@ reviewphin metrics sessions
 
 | Flag                        | Required | Description                                                                     |
 | --------------------------- | -------- | ------------------------------------------------------------------------------- |
+| `--harness`                 | No       | Filter by registered ID such as `copilot` or a stored metrics name such as `github.copilot-sdk`. |
 | `--connection`              | No       | Include only tenants assigned to this globally unique platform connection name. |
 | `--from`                    | No       | Include runs started on or after this UTC calendar date (`YYYY-MM-DD`).         |
 | `--to`                      | No       | Include runs started on or before this UTC calendar date (`YYYY-MM-DD`).        |
