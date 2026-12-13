@@ -1,3 +1,4 @@
+import { Flotiq } from "@flotiq/flotiq-api-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "pino";
 
@@ -364,14 +365,8 @@ describe("Flotiq v008 model profile migration", () => {
       id: "profile-ctd",
     };
     const originalOrder = [...ctd.metaDefinition.order];
-    const fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async (_url, init) => {
-        if (init?.method === "PUT") ctd = JSON.parse(String(init.body));
-        return Response.json(ctd);
-      });
     const data = Array.from({ length: 103 }, (_, i) => ({
-      id: String(i),
+      id: String(i).padStart(3, "0"),
       name: "profile-" + i,
       authToken: "fixture",
       internal: { createdAt: "original" },
@@ -390,15 +385,31 @@ describe("Flotiq v008 model profile migration", () => {
       }
       return { batch_error_count: 0 };
     });
-    const list = vi.fn(
-      async ({ page, limit }: { page: number; limit: number }) => ({
-        data: data.slice((page - 1) * limit, page * limit),
-        total_pages: 2,
-      }),
-    );
-    const client = {
-      content: { model_profile: { list, batchUpdate } },
-    } as never;
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        const { pathname, searchParams } = new URL(String(url));
+        if (pathname === "/api/v1/content/model_profile") {
+          // Check the actual SDK request on every page, including retries.
+          expect(searchParams.get("order_by")).toBe("id");
+          expect(searchParams.get("order_direction")).toBe("asc");
+          const page = Number(searchParams.get("page"));
+          const limit = Number(searchParams.get("limit"));
+          return Response.json({
+            data: data.slice((page - 1) * limit, page * limit),
+            total_pages: Math.ceil(data.length / limit),
+          });
+        }
+        if (pathname === "/api/v1/content/model_profile/batch") {
+          return Response.json(
+            await batchUpdate(JSON.parse(String(init?.body))),
+          );
+        }
+        expect(pathname).toBe("/api/v1/internal/contenttype/model_profile");
+        if (init?.method === "PUT") ctd = JSON.parse(String(init.body));
+        return Response.json(ctd);
+      });
+    const client = new Flotiq({ apiKey: "fixture" });
     await expect(ensureV008CtdsExist("fixture", client)).rejects.toThrow(
       "backfill failed",
     );

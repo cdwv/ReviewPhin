@@ -43,8 +43,8 @@ export default async function ensureV008CtdsExist(
     const result = await profiles.list({
       page,
       limit: 100,
-      order_by: "id",
-      order_direction: "asc",
+      orderBy: "id",
+      orderDirection: "asc",
     });
     const batch = result.data
       .filter((profile) => !profile.harness)
