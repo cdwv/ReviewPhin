@@ -25,7 +25,9 @@ interface HarnessReviewProviderOptions {
 }
 
 export class HarnessReviewProvider implements ReviewProvider {
-  public readonly name = "copilot-sdk";
+  public get name(): string {
+    return this.harnessRuntime.providerNameFor(this.modelConfig);
+  }
 
   private readonly logger: Logger;
   private readonly modelConfig: HarnessModelConfig;

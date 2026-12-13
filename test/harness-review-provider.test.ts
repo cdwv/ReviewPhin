@@ -1,10 +1,23 @@
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
+import pino from "pino";
+import { setupHarness } from "./helpers/harness.js";
+import { openSqliteTestStorage } from "./helpers/storage.js";
+import { createGitLabTenantInput } from "./helpers/gitlab-tenant.js";
+import { resolveReviewProviderConfig } from "../src/review/model-profiles.js";
+import { collectMetrics } from "../src/metrics.js";
+import { toStoredSessionMetrics } from "../src/harness/run-metrics.js";
+import { copilotDefinition } from "../src/harness/copilot/definition.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type {
   HarnessModelConfig,
   HarnessTenantContext,
 } from "../src/harness/types.js";
-import { HarnessReviewProvider } from "../src/review/harness-review-provider.js";
+import {
+  HarnessReviewProvider,
+  HarnessReviewProviderFactory,
+} from "../src/review/harness-review-provider.js";
 import type { ReviewContext } from "../src/review/types.js";
 import { repoPath, tmpPath } from "./test-paths.js";
 
@@ -48,6 +61,133 @@ describe("HarnessReviewProvider", () => {
     );
 
     expect(result).toEqual(mergedEntries);
+  });
+
+  it("runs a pinned single-agent harness and replays its own stored identity and units", async ({
+    onTestFinished,
+  }) => {
+    const { root, adapter, runtime, send, readLog } = await setupHarness();
+    const storage = await openSqliteTestStorage(join(root, "review.sqlite"));
+    onTestFinished(async () => {
+      await storage.close();
+      await rm(root, { recursive: true, force: true });
+    });
+    const catalog = {
+      defaultHarness: "copilot",
+      adapters: [copilotDefinition, adapter],
+    };
+    await storage.upsertModelProfile(
+      { name: "other", harness: adapter.id },
+      catalog,
+    );
+    const tenant = await storage.upsertTenant(
+      createGitLabTenantInput({ modelProfileName: "other" }),
+    );
+    const context = createReviewContext();
+    const config = await resolveReviewProviderConfig({
+      storage,
+      tenant,
+      catalog,
+      codeReview: context.codeReview,
+    });
+    const provider = new HarnessReviewProviderFactory({
+      logger: pino({ level: "silent" }),
+      harnessRuntime: runtime,
+      maxPromptMemoryChars: 5000,
+    }).createProvider(config);
+    const { job } = await storage.createOrGetInteractionJob({
+      tenantId: tenant.id,
+      dedupeKey: "fixture",
+      codeReviewId: 7,
+      commentId: 55,
+      triggerJson: "{}",
+      headSha: "abc123",
+      payloadJson: "{}",
+    });
+    const run = await storage.createInteractionRun({
+      interactionJobId: job.id,
+      tenantId: tenant.id,
+      provider: provider.name,
+      model: config.reviewModel,
+      modelProfileName: config.modelProfileName,
+      providerBaseUrl: null,
+      providerType: null,
+      textGenerationModel: null,
+    });
+    expect(await storage.stores.interactionRuns.get(run.id)).toMatchObject({
+      provider: "fixture-provider",
+      modelProfileName: "other",
+    });
+    const open = vi.spyOn(adapter, "openSession");
+    send.mockResolvedValueOnce({
+      messageId: "answer",
+      requestId: null,
+      content: JSON.stringify({
+        overview: createCompleteOverview(),
+        findings: [],
+        priorDispositions: [],
+      }),
+    });
+    await provider.review(
+      {
+        ...context,
+        workspacePath: root,
+        logging: {
+          interactionRunId: run.id,
+          interactionJobId: job.id,
+          tenantId: tenant.id,
+          runDirectory: root,
+          onMetrics: async (envelope) => {
+            await storage.upsertInteractionRunMetrics(
+              toStoredSessionMetrics(envelope, {
+                interactionRunId: run.id,
+                triggerKind: null,
+                promptMode: "review",
+                promptContextChangedFiles: 0,
+                promptContextPriorDiscussions: 0,
+                promptContextComments: 0,
+              }),
+            );
+          },
+        },
+      },
+      { tenant: createTenantRuntimeContext() },
+    );
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabledToolIds: ["view"],
+        roles: [],
+        agent: undefined,
+      }),
+    );
+    const log = await readLog();
+    expect(log.prompt).toContain("# Context Analyst");
+    expect(log.prompt).toContain("# Review Author");
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: log.prompt }),
+    );
+    expect(
+      await storage.stores.interactionRunMetrics.find({
+        interactionRunId: { eq: run.id },
+      }),
+    ).toMatchObject({
+      harness: "test.fixture",
+      harnessSessionKey: "fixture-1",
+      usageUnit: "fixture.point",
+      usageAmount: 7,
+    });
+    expect(
+      await collectMetrics(storage, {
+        adapters: [adapter],
+        runLogDirectory: root,
+        dryRun: false,
+      }),
+    ).toMatchObject({
+      files: 1,
+      unchanged: 1,
+      updated: 0,
+      imported: 0,
+    });
   });
 
   it("routes reviewer runs through the shared harness runtime", async () => {

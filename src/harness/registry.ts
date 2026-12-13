@@ -6,7 +6,11 @@ import {
   gitReadonlyParameters,
   type GitReadonlyExecutionContext,
 } from "./git-readonly.js";
-import type { HarnessSubagentId, HarnessToolId } from "./types.js";
+import type {
+  HarnessSubagentId,
+  HarnessToolId,
+  RepositoryToolId,
+} from "./types.js";
 
 export interface HostTool {
   name: HarnessToolId;
@@ -21,18 +25,16 @@ export interface ResolvedHarnessTools {
 }
 
 interface HarnessRegistryContext {
+  repositoryTools: readonly RepositoryToolId[];
   memoryService?: ProjectMemoryService | null | undefined;
   gitReadonly?: GitReadonlyExecutionContext | null | undefined;
 }
 
-const BUILTIN_READ_ONLY_TOOL_IDS: HarnessToolId[] = [
+const REVIEW_READ_ONLY_TOOL_IDS: HarnessToolId[] = [
   "glob",
   "rg",
   "view",
   "skill",
-];
-const REVIEW_READ_ONLY_TOOL_IDS: HarnessToolId[] = [
-  ...BUILTIN_READ_ONLY_TOOL_IDS,
   "git_readonly",
 ];
 
@@ -45,7 +47,7 @@ export function resolveHarnessTools(
   const enabledToolIds: HarnessToolId[] = [];
 
   for (const toolId of selectedToolIds) {
-    if (BUILTIN_READ_ONLY_TOOL_IDS.includes(toolId)) {
+    if (context.repositoryTools.some((id) => id === toolId)) {
       enabledToolIds.push(toolId);
       continue;
     }
@@ -118,17 +120,18 @@ export function resolveHarnessTools(
   };
 }
 
-export function resolveHarnessSubagents(
-  subagentIds: HarnessSubagentId[],
-  enabledToolIds: HarnessToolId[],
-): Array<{
+export interface HarnessRole {
   name: HarnessSubagentId;
   displayName: string;
   description: string;
-  tools: string[];
+  tools: HarnessToolId[];
   prompt: string;
-  infer: true;
-}> {
+}
+
+export function resolveHarnessSubagents(
+  subagentIds: HarnessSubagentId[],
+  enabledToolIds: HarnessToolId[],
+): HarnessRole[] {
   const enabledToolSet = new Set(enabledToolIds);
 
   return dedupePreservingOrder(subagentIds).map((subagentId) => {
@@ -139,7 +142,6 @@ export function resolveHarnessSubagents(
       description: definition.description,
       tools: definition.toolIds.filter((toolId) => enabledToolSet.has(toolId)),
       prompt: renderPrompt(definition.promptTemplateId, {}),
-      infer: true as const,
     };
   });
 }

@@ -75,6 +75,7 @@ describe("HarnessRunLog", () => {
             outputTokens: 20,
             duration: 120,
             cost: 1,
+            copilotUsage: { totalNanoAiu: 150 },
           },
         },
       ]),
@@ -108,11 +109,15 @@ describe("HarnessRunLog", () => {
             model: "gpt-5.4",
             inputTokens: 100,
             outputTokens: 20,
-            premiumRequestCost: 1,
+            usageUnit: "github.copilot.nano-ai-unit",
+            usageAmount: 150,
           }),
         ],
       }),
     ]);
+    expect(
+      written.structuredOutputAttempts[0].modelUsage[0],
+    ).not.toHaveProperty("premiumRequestCost");
     expect(written.error.message).toContain("Timeout after 60000ms");
   });
 });

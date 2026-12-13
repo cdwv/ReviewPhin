@@ -338,6 +338,7 @@ describe("effective harness", () => {
     id: "limited",
     capabilities: {
       nativeSubagents: false,
+      repositoryTools: [],
       providerBaseUrl: false,
       providerTypes: [],
       wireApis: [],

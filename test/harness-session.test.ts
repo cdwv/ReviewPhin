@@ -353,7 +353,16 @@ describe("HarnessSessionRuntime", () => {
     const root = await mkdtemp(join(tmpdir(), "reviewphin-provider-"));
     onTestFinished(() => rm(root, { recursive: true, force: true }));
     const usage = createUsageEvent("event_1");
-    createSessionMock.mockResolvedValue(createSession({ events: [usage] }));
+    const modelMetrics = {
+      fixture: { requests: { count: 1, cost: 2 }, totalNanoAiu: 123 },
+    };
+    const shutdown = {
+      type: "session.shutdown",
+      data: { modelMetrics, agentMetrics: { main: { modelMetrics } } },
+    } as unknown as SessionEvent;
+    createSessionMock.mockResolvedValue(
+      createSession({ events: [usage, shutdown] }),
+    );
     const runtime = new HarnessSessionRuntime({
       adapters: [new CopilotHarness()],
       logger: createLogger(),
@@ -392,9 +401,24 @@ describe("HarnessSessionRuntime", () => {
       "utf8",
     );
     expect(raw).not.toContain("provider-key");
+    expect(raw).not.toContain('"cost":');
+    expect(modelMetrics.fixture.requests.cost).toBe(2);
     expect(JSON.parse(raw)).toMatchObject({
       harness: "github.copilot-sdk",
-      events: [usage],
+      events: [
+        {
+          type: "assistant.usage",
+          data: { inputTokens: 100, outputTokens: 20 },
+        },
+        {
+          type: "session.shutdown",
+          data: {
+            modelMetrics: {
+              fixture: { requests: { count: 1 }, totalNanoAiu: 123 },
+            },
+          },
+        },
+      ],
       response: result.response,
     });
   });
@@ -488,7 +512,7 @@ describe("HarnessSessionRuntime", () => {
         events: [
           {
             type: "assistant.usage",
-            data: { cost: 1 },
+            data: { cost: 1, copilotUsage: { totalNanoAiu: 25 } },
           } as SessionEvent,
         ],
       }),
@@ -523,7 +547,8 @@ describe("HarnessSessionRuntime", () => {
         harnessSessionKey: "session_1",
         sessionType: "review",
         metrics: expect.objectContaining({
-          usageByModel: [{ model: "gpt-5.4", amount: 1 }],
+          usageUnit: "github.copilot.nano-ai-unit",
+          usageByModel: [{ model: "gpt-5.4", amount: 25 }],
         }),
       }),
     );

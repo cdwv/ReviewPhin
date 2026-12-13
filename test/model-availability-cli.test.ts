@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { CopilotClientOptions, ModelInfo } from "@github/copilot-sdk";
 import { describe, expect, it, vi } from "vitest";
 
+import { CopilotHarness } from "../src/harness/copilot/copilot-harness.js";
 import { runCli, runCliEntry, type CliDependencies } from "../src/cli.js";
 import { createStringWriter } from "../src/cli/output.js";
 import { openSqliteTestStorage } from "./helpers/storage.js";
@@ -39,7 +40,13 @@ function catalogDependencies(
     stop,
   }));
   return {
-    dependencies: { ...output, modelCatalogClientFactory: factory },
+    dependencies: {
+      ...output,
+      createHarnessCatalog: async () => ({
+        defaultHarness: "copilot",
+        adapters: [new CopilotHarness({}, factory)],
+      }),
+    },
     factory,
     start,
     listModels,

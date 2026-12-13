@@ -6,8 +6,9 @@ import type { GitReadonlyExecutionContext } from "./git-readonly.js";
 export type HarnessSelectionSource =
   "code-review-override" | "tenant" | "default" | "fallback";
 export type HarnessProviderType = "openai" | "azure" | "anthropic" | null;
+export type RepositoryToolId = "glob" | "rg" | "view" | "skill";
 export type HarnessToolId =
-  "glob" | "rg" | "view" | "skill" | "git_readonly" | "add_memory_entry";
+  RepositoryToolId | "git_readonly" | "add_memory_entry";
 export type HarnessSubagentId = "context-analyst" | "review-author";
 export type HarnessRunAttachment =
   | {

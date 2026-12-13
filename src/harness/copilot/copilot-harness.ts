@@ -3,6 +3,7 @@ import {
   defineTool,
   type PermissionHandler,
   type ProviderConfig,
+  type SessionEvent,
 } from "@github/copilot-sdk";
 import type {
   HarnessAdapter,
@@ -10,25 +11,26 @@ import type {
   HarnessSessionInput,
 } from "../adapter.js";
 import { copilotDefinition } from "./definition.js";
-import { resolveHarnessSubagents } from "../registry.js";
-import type { HarnessModelConfig } from "../types.js";
+import type { HarnessEvent, HarnessModelConfig } from "../types.js";
 import {
   discoverAvailableModels,
   type DiscoverAvailableModelsInput,
   type ModelCatalogClientFactory,
 } from "./model-catalog.js";
 import {
-  COPILOT_HARNESS,
   summarizeAttemptUsage,
   summarizeHarnessRunLog,
 } from "./run-metrics.js";
 
 export class CopilotHarness implements HarnessAdapter {
   readonly id = copilotDefinition.id;
-  readonly displayName = "Copilot";
-  readonly catalogSource = "github-copilot";
-  readonly metricsName = COPILOT_HARNESS;
-  readonly logDirectoryName = "copilot";
+  readonly displayName = copilotDefinition.displayName;
+  readonly providerName = copilotDefinition.providerName;
+  readonly catalogSource = copilotDefinition.catalogSource;
+  readonly metricsName = copilotDefinition.metricsName;
+  readonly logDirectoryName = copilotDefinition.logDirectoryName;
+  readonly usageUnits = copilotDefinition.usageUnits;
+  readonly acceptsUnmarkedLogs = copilotDefinition.acceptsUnmarkedLogs;
   readonly capabilities = copilotDefinition.capabilities;
 
   readonly summarizeMetrics = summarizeHarnessRunLog;
@@ -53,6 +55,8 @@ export class CopilotHarness implements HarnessAdapter {
     spec,
     hostTools,
     enabledToolIds,
+    roles,
+    agent,
     customizations,
     onEvent,
   }: HarnessSessionInput): Promise<HarnessSession> {
@@ -76,7 +80,8 @@ export class CopilotHarness implements HarnessAdapter {
     try {
       await client.start();
       const skillDirectories = customizations?.skillDirectories ?? [];
-      const hasSkills = skillDirectories.length > 0;
+      const hasSkills =
+        skillDirectories.length > 0 && enabledToolIds.includes("skill");
       const session = await client.createSession({
         onPermissionRequest: permissionHandler,
         // The bundled CLI loads modular rules from extra directories, but not
@@ -106,16 +111,16 @@ export class CopilotHarness implements HarnessAdapter {
           ? { reasoningEffort: spec.reasoningEffort }
           : {}),
         ...(provider ? { provider } : {}),
-        ...(provider || spec.tools.length === 0
+        ...(provider || enabledToolIds.every((id) => id === "skill")
           ? { enableConfigDiscovery: false }
           : {}),
         tools: hostTools.map(({ name, ...tool }) => defineTool(name, tool)),
         availableTools: enabledToolIds,
-        customAgents: resolveHarnessSubagents(spec.subagents, enabledToolIds),
-        ...(spec.agent ? { agent: spec.agent } : {}),
+        customAgents: roles.map((role) => ({ ...role, infer: true })),
+        ...(agent ? { agent } : {}),
       });
 
-      const unsubscribe = session.on((event) => onEvent({ ...event }));
+      const unsubscribe = session.on((event) => onEvent(toHarnessEvent(event)));
       return {
         sessionKey: session.sessionId,
         async getVisionSupport(model) {
@@ -160,6 +165,25 @@ export class CopilotHarness implements HarnessAdapter {
       throw error;
     }
   }
+}
+
+// Strip only SDK billing multipliers. Tool arguments and other user payloads
+// can legitimately contain a field named cost.
+function toHarnessEvent(event: SessionEvent): HarnessEvent {
+  if (event.type === "assistant.usage") {
+    const { cost: _deprecated, ...data } = event.data;
+    return { ...event, data };
+  }
+  if (event.type === "session.shutdown") {
+    const data = structuredClone(event.data);
+    for (const owner of [data, ...Object.values(data.agentMetrics ?? {})]) {
+      for (const metric of Object.values(owner?.modelMetrics ?? {})) {
+        if (metric?.requests) delete metric.requests.cost;
+      }
+    }
+    return { ...event, data };
+  }
+  return { ...event };
 }
 
 function buildProviderConfig(

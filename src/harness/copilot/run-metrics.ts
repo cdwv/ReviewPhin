@@ -1,18 +1,21 @@
 import type { SessionEvent } from "@github/copilot-sdk";
 import type { AttemptModelUsage } from "../run-log.js";
-import type {
-  HarnessMetricsInput,
-  SummarizeHarnessMetricsOptions,
-} from "../run-metrics.js";
+import type { HarnessMetricsInput } from "../run-metrics.js";
+import { copilotCredits } from "./definition.js";
 import type {
   HarnessEvent,
   HarnessRunMetricsSummary,
   HarnessUsageByModelMetric,
 } from "../types.js";
 
-export const COPILOT_HARNESS = "github.copilot-sdk";
-export const COPILOT_NANO_AI_UNIT = "github.copilot.nano-ai-unit";
-export const COPILOT_PREMIUM_REQUEST_UNIT = "github.copilot.premium-request";
+function creditUsage(
+  data: { copilotUsage?: { totalNanoAiu: number } | undefined } | undefined,
+) {
+  const amount = data?.copilotUsage?.totalNanoAiu;
+  return typeof amount === "number" && Number.isFinite(amount)
+    ? { usageUnit: copilotCredits.id, usageAmount: amount }
+    : { usageUnit: null, usageAmount: null };
+}
 
 export function summarizeAttemptUsage(
   events: HarnessEvent[],
@@ -25,14 +28,12 @@ export function summarizeAttemptUsage(
       outputTokens: event.data.outputTokens ?? null,
       reasoningTokens: event.data.reasoningTokens ?? null,
       durationMs: event.data.duration ?? null,
-      premiumRequestCost: event.data.cost ?? null,
-      nanoAiu: event.data.copilotUsage?.totalNanoAiu ?? null,
+      ...creditUsage(event.data),
     }));
 }
 
 export function summarizeHarnessRunLog(
   record: HarnessMetricsInput,
-  options?: SummarizeHarnessMetricsOptions,
 ): HarnessRunMetricsSummary {
   const events = record.events as SessionEvent[];
   const assistantUsages = events.filter(
@@ -75,7 +76,6 @@ export function summarizeHarnessRunLog(
   const usage = summarizeUsage(
     assistantUsages,
     record.metadata?.requestedModel,
-    options?.includeLegacyPremiumRequestCost ?? true,
   );
   return {
     promptChars: record.prompt.length,
@@ -104,47 +104,9 @@ function summarizeUsage(
   usages: Array<{
     data?: {
       model?: string | null;
-      cost?: number | undefined;
       copilotUsage?: { totalNanoAiu: number } | undefined;
     };
   }>,
-  fallbackModel: string | null | undefined,
-  includeLegacyPremiumRequestCost: boolean,
-): Pick<
-  HarnessRunMetricsSummary,
-  "usageUnit" | "usageAmount" | "usageByModel"
-> {
-  const hasNanoAiu = usages.some(
-    (usage) => typeof usage.data?.copilotUsage?.totalNanoAiu === "number",
-  );
-  if (hasNanoAiu) {
-    return summarizeUsageUnit(
-      usages,
-      COPILOT_NANO_AI_UNIT,
-      (usage) => usage.data?.copilotUsage?.totalNanoAiu,
-      fallbackModel,
-    );
-  }
-  const hasPremiumRequests =
-    includeLegacyPremiumRequestCost &&
-    usages.some((usage) => typeof usage.data?.cost === "number");
-  if (hasPremiumRequests) {
-    return summarizeUsageUnit(
-      usages,
-      COPILOT_PREMIUM_REQUEST_UNIT,
-      (usage) => usage.data?.cost,
-      fallbackModel,
-    );
-  }
-  return { usageUnit: null, usageAmount: null, usageByModel: [] };
-}
-
-function summarizeUsageUnit<
-  TUsage extends { data?: { model?: string | null } },
->(
-  usages: TUsage[],
-  usageUnit: string,
-  getAmount: (usage: TUsage) => number | undefined,
   fallbackModel: string | null | undefined,
 ): Pick<
   HarnessRunMetricsSummary,
@@ -154,7 +116,7 @@ function summarizeUsageUnit<
   let usageAmount = 0;
 
   for (const usage of usages) {
-    const amount = getAmount(usage);
+    const { usageAmount: amount } = creditUsage(usage.data);
     if (typeof amount !== "number") {
       continue;
     }
@@ -166,12 +128,14 @@ function summarizeUsageUnit<
     totals.set(model, (totals.get(model) ?? 0) + amount);
   }
 
+  if (!totals.size)
+    return { usageUnit: null, usageAmount: null, usageByModel: [] };
   const usageByModel: HarnessUsageByModelMetric[] = [...totals.entries()]
     .sort(
       (left, right) => right[1] - left[1] || left[0].localeCompare(right[0]),
     )
     .map(([model, amount]) => ({ model, amount }));
-  return { usageUnit, usageAmount, usageByModel };
+  return { usageUnit: copilotCredits.id, usageAmount, usageByModel };
 }
 
 function normalizeModel(model: string | null | undefined): string | null {
@@ -185,14 +149,7 @@ function normalizeModel(model: string | null | undefined): string | null {
 
 function sumUsageMetric(
   usages: Array<{ data?: { [key in MetricKey]?: number | undefined } }>,
-  key:
-    | "inputTokens"
-    | "outputTokens"
-    | "cacheReadTokens"
-    | "cacheWriteTokens"
-    | "reasoningTokens"
-    | "duration"
-    | "cost",
+  key: MetricKey,
 ): number {
   return usages.reduce((total, usage) => {
     const value = usage.data?.[key];
@@ -206,5 +163,4 @@ type MetricKey =
   | "cacheReadTokens"
   | "cacheWriteTokens"
   | "reasoningTokens"
-  | "duration"
-  | "cost";
+  | "duration";

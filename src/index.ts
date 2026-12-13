@@ -36,7 +36,7 @@ async function main(): Promise<void> {
     storage,
   });
 
-  const harnessCatalog = createHarnessCatalog(config);
+  const harnessCatalog = await createHarnessCatalog(config);
   await warnInvalidModelProfiles(
     storage.stores.modelProfiles,
     harnessCatalog,

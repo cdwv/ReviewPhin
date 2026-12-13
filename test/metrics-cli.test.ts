@@ -4,6 +4,9 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { collectMetrics, usagePresentation } from "../src/metrics.js";
+import { createHarnessCatalog } from "../src/harness/index.js";
+import { loadConfig } from "../src/config.js";
 import { runCli } from "../src/cli.js";
 import type {
   MetricsCollectResult,
@@ -19,6 +22,26 @@ describe("metrics CLI", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+  });
+
+  it("uses the harness display scale and keeps unknown units unscaled", () => {
+    const units = [
+      {
+        id: "fixture.milli",
+        displayUnit: "fixture.credit",
+        unitsPerDisplayUnit: 1000,
+      },
+    ];
+    const presentation = usagePresentation("fixture.milli", [
+      { usageUnits: units },
+    ]);
+    expect(presentation.label).toBe("fixture.credit");
+    expect(presentation.format(5250)).toBe("5.25");
+    expect(presentation.format(0)).toBe("0");
+    expect(presentation.format(null)).toBe("~");
+    const unknown = usagePresentation("unregistered", []);
+    expect(unknown.label).toBe("unregistered");
+    expect(unknown.format(5250)).toBe("5250");
   });
 
   it("reports stored sessions by open usage unit and distinct review", async () => {
@@ -129,7 +152,9 @@ describe("metrics CLI", () => {
         unicode: true,
       },
     );
-    expect(chart.value()).toContain("monthly by model");
+    expect(chart.value()).toContain(
+      "github.copilot.ai-credit monthly by model",
+    );
     expect(chart.value()).toContain("█ gpt-5.4");
     expect(chart.value()).toContain("usage by tenant");
     expect(chart.value()).toContain("usage by connection");
@@ -277,6 +302,54 @@ describe("metrics CLI", () => {
     });
     await verified.close();
     await expect(access(sessionPath)).resolves.toBeUndefined();
+  });
+
+  it("preserves historical premium requests and never imports new ones", async ({
+    onTestFinished,
+  }) => {
+    const workspace = await mkdtemp(join(tmpdir(), "reviewphin-premium-"));
+    const storage = await openSqliteTestStorage(join(workspace, "db.sqlite"));
+    onTestFinished(() => storage.close());
+    const existing = await createRun(storage, "2026-06-15T12:00:00.000Z");
+    const fresh = await createRun(storage, "2026-06-16T12:00:00.000Z");
+    await addMetrics(
+      storage,
+      existing.id,
+      "collected-byok-session",
+      "review",
+      4,
+      "github.copilot.premium-request",
+    );
+    const find = (id: string) =>
+      storage.stores.interactionRunMetrics.find({
+        interactionRunId: { eq: id },
+      });
+    const before = await find(existing.id);
+    await writeCostSessionLog(workspace, existing.id, 9);
+    await writeCostSessionLog(workspace, fresh.id, 9);
+    const { adapters } = await createHarnessCatalog(loadConfig({}));
+    const collect = () =>
+      collectMetrics(storage, {
+        adapters,
+        runLogDirectory: workspace,
+        dryRun: false,
+      });
+    expect(await collect()).toMatchObject({
+      unchanged: 1,
+      imported: 1,
+      updated: 0,
+    });
+    expect(await find(existing.id)).toEqual(before);
+    expect(await find(fresh.id)).toMatchObject({
+      usageUnit: null,
+      usageAmount: null,
+      usageByModelJson: "[]",
+    });
+    expect(await collect()).toMatchObject({
+      unchanged: 2,
+      imported: 0,
+      updated: 0,
+    });
   });
 
   it("collects BYOK zero cost as unavailable usage", async () => {

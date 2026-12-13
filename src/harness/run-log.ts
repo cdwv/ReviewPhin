@@ -34,8 +34,8 @@ export interface AttemptModelUsage {
   outputTokens: number | null;
   reasoningTokens: number | null;
   durationMs: number | null;
-  premiumRequestCost: number | null;
-  nanoAiu: number | null;
+  usageUnit: string | null;
+  usageAmount: number | null;
 }
 
 interface HarnessStructuredOutputAttemptRecord {
@@ -48,7 +48,7 @@ interface HarnessStructuredOutputAttemptRecord {
 }
 
 export interface HarnessRunLogRecord {
-  /** Absent in legacy Copilot logs. */
+  /** Absent in legacy logs. */
   harness?: string;
   repositoryCustomizations?: Omit<RepositoryCustomizations, "instructions">;
   startedAt: string;
@@ -112,6 +112,14 @@ export class HarnessRunLog {
 
   public get path(): string {
     return join(this.logDir, "session.json");
+  }
+
+  public get metricsInput() {
+    return {
+      prompt: this.record.prompt,
+      events: this.record.events,
+      metadata: this.record.metadata,
+    };
   }
 
   public setSessionId(sessionId: string): void {

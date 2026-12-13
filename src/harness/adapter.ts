@@ -1,22 +1,33 @@
 import type { Logger } from "pino";
 import type { AvailableModel } from "../review/model-catalog.js";
 import type { VisionLimits } from "./image-input.js";
-import type { ResolvedHarnessTools } from "./registry.js";
+import type { ResolvedHarnessTools, HarnessRole } from "./registry.js";
 import type { RepositoryCustomizations } from "./repository-customizations.js";
 import type { AttemptModelUsage } from "./run-log.js";
-import type {
-  HarnessMetricsInput,
-  SummarizeHarnessMetricsOptions,
-} from "./run-metrics.js";
+import type { HarnessMetricsInput } from "./run-metrics.js";
+import type { AppConfig } from "../config.js";
 import type {
   HarnessAssistantMessage,
   HarnessEvent,
   HarnessRunAttachments,
   HarnessRunMetricsSummary,
   HarnessRunSpec,
+  RepositoryToolId,
 } from "./types.js";
 
-export interface HarnessAdapter {
+export interface HarnessUsageUnit {
+  /** Stable storage key. Amounts are kept in this unit without rounding. */
+  readonly id: string;
+  readonly displayUnit: string;
+  readonly unitsPerDisplayUnit: number;
+  /** Existing rows are read-only during log collection. */
+  readonly deprecated?: boolean;
+}
+
+export interface HarnessDefinition {
+  readonly providerName: string;
+  readonly usageUnits: readonly HarnessUsageUnit[];
+  readonly acceptsUnmarkedLogs?: boolean;
   readonly id: string;
   readonly displayName: string;
   readonly catalogSource: string;
@@ -24,21 +35,31 @@ export interface HarnessAdapter {
   readonly logDirectoryName: string;
   readonly capabilities: {
     nativeSubagents: boolean;
+    repositoryTools: readonly RepositoryToolId[];
     providerBaseUrl: boolean;
     providerTypes: readonly string[];
     wireApis: readonly string[];
   };
+}
+
+export interface HarnessRegistration extends HarnessDefinition {
+  create(config: AppConfig): Promise<HarnessAdapter>;
+}
+
+export interface HarnessAdapter extends HarnessDefinition {
   listModels(input: { authToken: string | null }): Promise<AvailableModel[]>;
   openSession(input: HarnessSessionInput): Promise<HarnessSession>;
-  summarizeMetrics(
-    record: HarnessMetricsInput,
-    options?: SummarizeHarnessMetricsOptions,
-  ): HarnessRunMetricsSummary;
+  summarizeMetrics(record: HarnessMetricsInput): HarnessRunMetricsSummary;
   summarizeAttemptUsage?(events: HarnessEvent[]): AttemptModelUsage[];
 }
 
 export interface HarnessSessionInput extends ResolvedHarnessTools {
-  spec: HarnessRunSpec;
+  spec: Pick<
+    HarnessRunSpec,
+    "modelConfig" | "workingDirectory" | "model" | "reasoningEffort"
+  >;
+  roles: HarnessRole[];
+  agent?: HarnessRunSpec["agent"];
   customizations: RepositoryCustomizations | null;
   onEvent: (event: HarnessEvent) => void;
   logger: Logger;

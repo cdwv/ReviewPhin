@@ -34,6 +34,10 @@ import type {
 import type { HarnessChatterRunnerFactory } from "../review/harness-chatter.js";
 import { projectActiveReviewFindings } from "../review/active-findings.js";
 import { buildManualReviewPlan } from "../review/interaction-plan.js";
+import {
+  toStoredSessionMetrics,
+  type SessionMetricsContext,
+} from "../harness/run-metrics.js";
 import type { HarnessSessionMetricsEnvelope } from "../harness/types.js";
 import type { HarnessCatalog } from "../harness/selection.js";
 import {
@@ -1514,49 +1518,14 @@ export class ReviewWorker {
   private createMetricsSink(
     jobStore: StorageHelpers["stores"]["interactionJobs"],
     context: JobClaimContext,
-    input: {
-      interactionRunId: string;
-      triggerKind: string | null;
-      promptMode: string | null;
-      promptContextChangedFiles: number;
-      promptContextPriorDiscussions: number;
-      promptContextComments: number;
-    },
+    input: SessionMetricsContext,
   ): (envelope: HarnessSessionMetricsEnvelope) => Promise<void> {
     return async (envelope) => {
-      const metrics = envelope.metrics;
       const saved = await jobStore.upsertInteractionRunMetricsForClaim({
         jobId: context.jobId,
         claimToken: context.claimToken,
         interactionRunId: input.interactionRunId,
-        metrics: {
-          interactionRunId: input.interactionRunId,
-          harness: envelope.harness,
-          harnessSessionKey: envelope.harnessSessionKey,
-          sessionType: envelope.sessionType,
-          triggerKind: input.triggerKind,
-          promptMode: input.promptMode,
-          promptChars: metrics.promptChars,
-          promptContextChangedFiles: input.promptContextChangedFiles,
-          promptContextPriorDiscussions: input.promptContextPriorDiscussions,
-          promptContextComments: input.promptContextComments,
-          assistantTurns: metrics.assistantTurns,
-          assistantCalls: metrics.assistantCalls,
-          toolExecutions: metrics.toolExecutions,
-          viewToolCalls: metrics.viewToolCalls,
-          globToolCalls: metrics.globToolCalls,
-          inputTokens: metrics.inputTokens,
-          outputTokens: metrics.outputTokens,
-          cacheReadTokens: metrics.cacheReadTokens,
-          cacheWriteTokens: metrics.cacheWriteTokens,
-          reasoningTokens: metrics.reasoningTokens,
-          apiDurationMs: metrics.apiDurationMs,
-          usageUnit: metrics.usageUnit,
-          usageAmount: metrics.usageAmount,
-          usageByModelJson: JSON.stringify(metrics.usageByModel),
-          repeatedViewReads: metrics.repeatedViewReads,
-          repeatedViewPathsJson: JSON.stringify(metrics.repeatedViewPaths),
-        },
+        metrics: toStoredSessionMetrics(envelope, input),
       });
       if (!saved) {
         throw new LeaseLostError();

@@ -14,12 +14,12 @@ import {
   parseHarnessStructuredResponse,
   summarizeHarnessParseError,
 } from "./response-format.js";
-import { resolveHarnessTools } from "./registry.js";
+import { resolveHarnessSubagents, resolveHarnessTools } from "./registry.js";
 import { requireHarness } from "./selection.js";
+import { summarizeSessionMetrics } from "./run-metrics.js";
 import { HarnessRunLog } from "./run-log.js";
 import { loadRepositoryCustomizations } from "./repository-customizations.js";
 import type {
-  HarnessEvent,
   HarnessRunAttachment,
   HarnessRunParseError,
   HarnessRunResult,
@@ -68,14 +68,34 @@ export class HarnessSessionRuntime {
     });
   }
 
-  public async run<TParsed = unknown>(
-    spec: HarnessRunSpec<TParsed>,
-  ): Promise<HarnessRunResult<TParsed>> {
-    const adapter = requireHarness(
+  public providerNameFor(config: HarnessRunSpec["modelConfig"]): string {
+    return this.getAdapter(config).providerName;
+  }
+
+  private getAdapter(config: HarnessRunSpec["modelConfig"]): HarnessAdapter {
+    return requireHarness(
       this.adapters,
-      spec.modelConfig.harness,
-      spec.modelConfig.modelProfileName,
+      config.harness,
+      config.modelProfileName,
     );
+  }
+
+  public async run<TParsed = unknown>(
+    request: HarnessRunSpec<TParsed>,
+  ): Promise<HarnessRunResult<TParsed>> {
+    const adapter = this.getAdapter(request.modelConfig);
+    const { nativeSubagents, repositoryTools } = adapter.capabilities;
+    const roles = nativeSubagents
+      ? []
+      : resolveHarnessSubagents(request.subagents, request.tools);
+    const spec = roles.length
+      ? {
+          ...request,
+          prompt: [...roles.map((role) => role.prompt), request.prompt].join(
+            "\n\n",
+          ),
+        }
+      : request;
     const runLog = new HarnessRunLog({
       harness: adapter.metricsName,
       logDir: resolveLogDir(this.runLogDir, adapter.logDirectoryName, spec),
@@ -89,7 +109,7 @@ export class HarnessSessionRuntime {
     const memoryService = this.resolveMemoryService(spec);
 
     let caughtError: unknown = null;
-    const events: HarnessEvent[] = [];
+    const { events } = runLog.metricsInput;
     let harnessSessionKey: string | null = null;
 
     try {
@@ -97,7 +117,8 @@ export class HarnessSessionRuntime {
         spec.workingDirectory,
       );
       const skillDirectories = customizations?.skillDirectories ?? [];
-      const hasSkills = skillDirectories.length > 0;
+      const hasSkills =
+        skillDirectories.length > 0 && repositoryTools.includes("skill");
       if (customizations) {
         runLog.setRepositoryCustomizations(customizations);
         this.logger.info(
@@ -111,17 +132,26 @@ export class HarnessSessionRuntime {
       const tools = resolveHarnessTools(
         hasSkills ? [...spec.tools, "skill"] : spec.tools,
         {
+          repositoryTools,
           memoryService,
           gitReadonly: spec.gitReadonly,
         },
       );
       const session = await adapter.openSession({
-        spec,
+        spec: {
+          modelConfig: spec.modelConfig,
+          workingDirectory: spec.workingDirectory,
+          model: spec.model,
+          reasoningEffort: spec.reasoningEffort,
+        },
+        roles: nativeSubagents
+          ? resolveHarnessSubagents(spec.subagents, tools.enabledToolIds)
+          : [],
+        agent: nativeSubagents ? spec.agent : undefined,
         ...tools,
         customizations: customizations ?? null,
         logger: this.logger,
         onEvent(event) {
-          events.push(event);
           runLog.appendEvent(event);
         },
       });
@@ -216,22 +246,13 @@ export class HarnessSessionRuntime {
     } finally {
       if (harnessSessionKey && spec.logging?.onMetrics) {
         try {
-          await spec.logging.onMetrics({
-            harness: adapter.metricsName,
-            harnessSessionKey,
-            sessionType: spec.logging.sessionKind?.trim() || "unknown",
-            metrics: adapter.summarizeMetrics(
-              {
-                prompt: spec.prompt,
-                events,
-                metadata: { requestedModel: spec.model ?? null },
-              },
-              {
-                includeLegacyPremiumRequestCost:
-                  spec.modelConfig.providerBaseUrl === null,
-              },
+          await spec.logging.onMetrics(
+            summarizeSessionMetrics(
+              adapter,
+              harnessSessionKey,
+              runLog.metricsInput,
             ),
-          });
+          );
         } catch (metricsError) {
           this.logger.warn(
             {

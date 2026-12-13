@@ -1,17 +1,12 @@
 import type { ModelProfileRecord } from "../storage/contract/index.js";
 import type { HarnessAdapter } from "./adapter.js";
-import { copilotDefinition } from "./copilot/definition.js";
+export { defaultHarnessCatalog } from "./index.js";
 
 type Definition = Pick<HarnessAdapter, "id" | "capabilities">;
 export interface HarnessCatalog<T extends Definition = Definition> {
   readonly defaultHarness: string;
   readonly adapters: readonly T[];
 }
-
-export const defaultHarnessCatalog: HarnessCatalog = {
-  defaultHarness: copilotDefinition.id,
-  adapters: [copilotDefinition],
-};
 
 export class ModelProfileConfigurationError extends Error {
   public constructor(message: string) {

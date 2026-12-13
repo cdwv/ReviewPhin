@@ -13,8 +13,7 @@ import {
 } from "./config.js";
 import { loadLocalEnvFile } from "./env.js";
 import { requireHarness, resolveProfileHarness } from "./harness/selection.js";
-import { createHarnessCatalog } from "./harness/index.js";
-import type { ModelCatalogClientFactory } from "./harness/copilot/model-catalog.js";
+import { createHarnessCatalog, registeredHarnesses } from "./harness/index.js";
 import { maskSecret } from "./review/model-profiles.js";
 import {
   reviewPublicationModeSchema,
@@ -27,8 +26,7 @@ import type { ReviewResult } from "./review/types.js";
 import { parsePersistedReviewResult } from "./review/persisted-review-result.js";
 import {
   collectMetrics,
-  displayUsageUnit,
-  formatUsageAmount,
+  usagePresentation,
   loadMetricsSessions,
   parseMetricsDateRange,
   type MetricsCollectResult,
@@ -103,7 +101,7 @@ import {
 } from "./cli/output.js";
 
 export interface CliDependencies extends CliOutputDependencies {
-  readonly modelCatalogClientFactory?: ModelCatalogClientFactory | undefined;
+  readonly createHarnessCatalog?: typeof createHarnessCatalog | undefined;
 }
 
 interface ParsedCliArgs {
@@ -1215,11 +1213,9 @@ async function runCliCommand(
     });
   }
 
-  const catalog = createHarnessCatalog(
-    config,
-    dependencies.modelCatalogClientFactory,
-  );
+  const loadCatalog = dependencies.createHarnessCatalog ?? createHarnessCatalog;
   if (resource === "model-profile" && action === "check") {
+    const catalog = await loadCatalog(config);
     const name = modelProfileNameSchema.optional().parse(options.name);
     return withStorage(options, config, async (storage) => {
       if (name) {
@@ -1239,6 +1235,7 @@ async function runCliCommand(
   }
 
   if (resource === "model-profile" && action === "available-models") {
+    const catalog = await loadCatalog(config);
     const selection = availableModelsSchema.parse({
       harness: options.harness,
       modelProfileName: options["model-profile"],
@@ -1274,6 +1271,7 @@ async function runCliCommand(
   }
 
   if (resource === "model-profile" && action === "add") {
+    const catalog = await loadCatalog(config);
     assertNoConflictingModelProfileFieldOptions(options);
     const profile = modelProfileSchema.parse({
       harness: options.harness,
@@ -1515,7 +1513,6 @@ async function runCliCommand(
   }
 
   if (resource === "metrics" && action === "sessions") {
-    const config = loadConfig();
     return withStorage(options, config, async (storage) => {
       const range = parseMetricsDateRange({
         from: options.from,
@@ -1539,7 +1536,7 @@ async function runCliCommand(
   }
 
   if (resource === "metrics" && action === "collect") {
-    const config = loadConfig();
+    const catalog = await loadCatalog(config);
     return withStorage(options, config, async (storage) => {
       const runLogDirectory =
         typeof options["run-log-dir"] === "string"
@@ -3886,16 +3883,24 @@ function formatMetricsSessionsResult(
   allSessions: boolean,
 ): string {
   return result.units
-    .map((group) => formatMetricsUnitGroup(group, includeCharts, allSessions))
+    .map((group) =>
+      formatMetricsUnitGroup(
+        group,
+        usagePresentation(group.unit, registeredHarnesses),
+        includeCharts,
+        allSessions,
+      ),
+    )
     .join("\n\n");
 }
 
 function formatMetricsUnitGroup(
   group: MetricsUnitGroup,
+  usage: ReturnType<typeof usagePresentation>,
   includeCharts: boolean,
   allSessions: boolean,
 ): string {
-  const unit = displayUsageUnit(group.unit);
+  const unit = usage.label;
   const sections = [
     ...(allSessions
       ? [
@@ -3915,7 +3920,7 @@ function formatMetricsUnitGroup(
                 row.interactionRunId,
                 row.startedAt,
                 row.sessions,
-                formatUsageAmount(group.unit, row.usageAmount),
+                usage.format(row.usageAmount),
                 row.inputTokens,
                 row.outputTokens,
                 row.toolCalls,
@@ -3926,7 +3931,7 @@ function formatMetricsUnitGroup(
         ]
       : []),
     ...(includeCharts && canRenderMetricsChart(group)
-      ? [formatMetricsChart(group)]
+      ? [formatMetricsChart(group, usage)]
       : []),
     `${prettyHeading(`${unit} summary`)}\n${decorateTable(
       formatTable(
@@ -3940,7 +3945,7 @@ function formatMetricsUnitGroup(
         ],
         group.summary.map((row) => [
           row.stat,
-          formatUsageAmount(group.unit, row.usageAmount),
+          usage.format(row.usageAmount),
           row.inputTokens,
           row.outputTokens,
           row.toolCalls,
@@ -3956,8 +3961,8 @@ function formatMetricsUnitGroup(
               group.models.map((row) => [
                 row.model,
                 row.reviews,
-                formatUsageAmount(group.unit, row.usageAmount),
-                formatUsageAmount(group.unit, row.averageCostPerReview),
+                usage.format(row.usageAmount),
+                usage.format(row.averageCostPerReview),
               ]),
             ),
           )}`,
@@ -3976,7 +3981,7 @@ function formatMetricsUnitGroup(
         group.sessionTypes.map((row) => [
           row.sessionType,
           row.sessions,
-          formatUsageAmount(group.unit, row.usageAmount),
+          usage.format(row.usageAmount),
           row.inputTokens,
           row.outputTokens,
           row.durationMs,
@@ -3987,6 +3992,7 @@ function formatMetricsUnitGroup(
       ? [
           formatMetricsBreakdownChart(
             group,
+            usage,
             "tenant",
             group.tenants.map((row) => ({
               label: row.tenantKey,
@@ -4003,7 +4009,7 @@ function formatMetricsUnitGroup(
           row.tenantKey,
           row.reviews,
           row.sessions,
-          formatUsageAmount(group.unit, row.usageAmount),
+          usage.format(row.usageAmount),
         ]),
       ),
     )}`,
@@ -4011,6 +4017,7 @@ function formatMetricsUnitGroup(
       ? [
           formatMetricsBreakdownChart(
             group,
+            usage,
             "connection",
             group.connections.map((row) => ({
               label: row.connectionName,
@@ -4027,7 +4034,7 @@ function formatMetricsUnitGroup(
           row.connectionName,
           row.reviews,
           row.sessions,
-          formatUsageAmount(group.unit, row.usageAmount),
+          usage.format(row.usageAmount),
         ]),
       ),
     )}`,
@@ -4047,6 +4054,7 @@ function canRenderMetricsBreakdownChart(rows: readonly unknown[]): boolean {
 
 function formatMetricsBreakdownChart(
   group: MetricsUnitGroup,
+  usage: ReturnType<typeof usagePresentation>,
   dimension: "tenant" | "connection",
   rows: Array<{
     label: string;
@@ -4054,14 +4062,12 @@ function formatMetricsBreakdownChart(
     usageAmount: number | null;
   }>,
 ): string {
-  const displayUnit = displayUsageUnit(group.unit);
+  const displayUnit = usage.label;
   const values = rows.map((row) =>
     group.unit === null ? row.sessions : (row.usageAmount ?? 0),
   );
   const formattedValues = rows.map((row) =>
-    group.unit === null
-      ? String(row.sessions)
-      : formatUsageAmount(group.unit, row.usageAmount),
+    group.unit === null ? String(row.sessions) : usage.format(row.usageAmount),
   );
   const maximumValue = Math.max(...values, 1);
   const labelWidth = Math.min(
@@ -4101,7 +4107,10 @@ function canRenderMetricsChart(group: MetricsUnitGroup): boolean {
   );
 }
 
-function formatMetricsChart(group: MetricsUnitGroup): string {
+function formatMetricsChart(
+  group: MetricsUnitGroup,
+  usage: ReturnType<typeof usagePresentation>,
+): string {
   const modelTotals = new Map<string, number>();
   for (const month of group.monthly) {
     for (const model of month.models) {
@@ -4146,7 +4155,7 @@ function formatMetricsChart(group: MetricsUnitGroup): string {
       visualLength += length;
       segments.push("·".repeat(length));
     }
-    return `${month.month} ${segments.join("")}${" ".repeat(Math.max(0, width - visualLength))} ${formatUsageAmount(group.unit, month.total)}`;
+    return `${month.month} ${segments.join("")}${" ".repeat(Math.max(0, width - visualLength))} ${usage.format(month.total)}`;
   });
   const legend = topModels.map((model, index) => {
     const marker = output().color
@@ -4161,7 +4170,7 @@ function formatMetricsChart(group: MetricsUnitGroup): string {
   ) {
     legend.push("· other");
   }
-  return `${prettyHeading(`${displayUsageUnit(group.unit)} monthly by model`)}\n${rows.join("\n")}\n${legend.join("  ")}`;
+  return `${prettyHeading(`${usage.label} monthly by model`)}\n${rows.join("\n")}\n${legend.join("  ")}`;
 }
 
 function formatMetricsCollectResult(result: MetricsCollectResult): string {

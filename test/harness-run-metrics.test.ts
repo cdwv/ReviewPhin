@@ -78,7 +78,7 @@ describe("Copilot run metrics", () => {
             cacheReadTokens: 50,
             cacheWriteTokens: 0,
             reasoningTokens: 7,
-            cost: 1,
+            copilotUsage: { totalNanoAiu: 1 },
             duration: 1_500,
           },
         },
@@ -103,7 +103,7 @@ describe("Copilot run metrics", () => {
             cacheReadTokens: 60,
             cacheWriteTokens: 5,
             reasoningTokens: 3,
-            cost: 1,
+            copilotUsage: { totalNanoAiu: 1 },
             duration: 2_500,
           },
         },
@@ -174,7 +174,7 @@ describe("Copilot run metrics", () => {
     expect(metrics.cacheWriteTokens).toBe(5);
     expect(metrics.reasoningTokens).toBe(10);
     expect(metrics.apiDurationMs).toBe(4_000);
-    expect(metrics.usageUnit).toBe("github.copilot.premium-request");
+    expect(metrics.usageUnit).toBe("github.copilot.nano-ai-unit");
     expect(metrics.usageAmount).toBe(2);
     expect(metrics.usageByModel).toEqual([
       {
@@ -224,7 +224,7 @@ describe("Copilot run metrics", () => {
       events: [
         {
           type: "assistant.usage",
-          data: { cost: 1 },
+          data: { copilotUsage: { totalNanoAiu: 1 } },
         },
       ] as never,
     });
@@ -242,28 +242,26 @@ describe("Copilot run metrics", () => {
         events: [
           {
             type: "assistant.usage",
-            data: { model: "gpt-5.4", cost: 0 },
+            data: { model: "gpt-5.4", copilotUsage: { totalNanoAiu: 0 } },
           },
         ] as never,
       }),
     ).toMatchObject({
-      usageUnit: "github.copilot.premium-request",
+      usageUnit: "github.copilot.nano-ai-unit",
       usageAmount: 0,
     });
     expect(
-      summarizeHarnessRunLog(
-        {
-          prompt: "Review",
-          events: [
-            {
-              type: "assistant.usage",
-              data: { model: "custom-model", cost: 0 },
-            },
-          ] as never,
-        },
-        { includeLegacyPremiumRequestCost: false },
-      ),
+      summarizeHarnessRunLog({
+        prompt: "Review",
+        events: [
+          {
+            type: "assistant.usage",
+            data: { model: "native", cost: 2, inputTokens: 7 },
+          },
+        ],
+      }),
     ).toMatchObject({
+      inputTokens: 7,
       usageUnit: null,
       usageAmount: null,
       usageByModel: [],

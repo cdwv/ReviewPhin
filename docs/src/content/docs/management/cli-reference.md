@@ -606,7 +606,9 @@ If you provide `--trigger-comment-action`, `--trigger-comment-updated-at`, or `-
 
 ### `metrics sessions`
 
-Print metrics from configured storage. Sessions are grouped by their reported usage unit, so AI credits, legacy premium requests, custom harness units, and sessions without billable usage are never added together.
+Print metrics from configured storage. Each harness declares its usage units. Reports group sessions by unit and keep sessions without reported usage separate.
+
+Copilot records only AI credits for new sessions. An explicit zero means the session used no credits. If the SDK omits credit usage, the amount is unknown and token counts are still recorded. Premium requests are deprecated. Historical totals remain available in their own group.
 
 ```bash
 reviewphin metrics sessions
@@ -638,4 +640,4 @@ reviewphin metrics collect --run-log-dir ./data/run-logs
 | `--sqlite-database-path`    | No       | Override the SQLite path.                                       |
 | `--storage-provider-module` | No       | Override the storage module.                                    |
 
-Collection upserts by interaction run, harness, and harness-native session key. A matching stored record is updated from the file. Unknown interaction runs and files without usable session identity are skipped. Collection never moves or deletes source files, and collecting unchanged files again makes no data changes.
+Collection upserts by interaction run, harness, and harness-native session key. A matching stored record is updated from the file unless it uses a deprecated unit. Replaying a Copilot log leaves existing premium-request rows unchanged and never converts legacy costs into credits. Unknown interaction runs and files without usable session identity are skipped. Collection never moves or deletes source files, and collecting unchanged files again makes no data changes.

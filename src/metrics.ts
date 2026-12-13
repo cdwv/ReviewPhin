@@ -3,9 +3,11 @@ import { relative, resolve } from "node:path";
 
 import { glob } from "glob";
 
-import type { HarnessAdapter } from "./harness/adapter.js";
-import { COPILOT_NANO_AI_UNIT } from "./harness/copilot/run-metrics.js";
-import { summarizeHarnessSession } from "./harness/run-metrics.js";
+import type { HarnessAdapter, HarnessDefinition } from "./harness/adapter.js";
+import {
+  summarizeHarnessSession,
+  toStoredSessionMetrics,
+} from "./harness/run-metrics.js";
 import type { HarnessRunLogRecord } from "./harness/run-log.js";
 import type {
   InteractionRunMetricsRecord,
@@ -241,11 +243,7 @@ export async function collectMetrics(
     }
     let envelope;
     try {
-      envelope = summarizeHarnessSession(record, input.adapters, {
-        includeLegacyPremiumRequestCost:
-          interactionRun.providerBaseUrl === null &&
-          interactionRun.providerType === null,
-      });
+      envelope = summarizeHarnessSession(record, input.adapters);
     } catch {
       result.invalid += 1;
       continue;
@@ -260,40 +258,34 @@ export async function collectMetrics(
       harness: { eq: envelope.harness },
       harnessSessionKey: { eq: envelope.harnessSessionKey },
     });
+    // Do not replace historical billing with an unreported amount on replay.
+    if (
+      existing?.usageUnit &&
+      input.adapters
+        .find((adapter) => adapter.metricsName === envelope.harness)
+        ?.usageUnits.some(
+          (unit) => unit.id === existing.usageUnit && unit.deprecated,
+        )
+    ) {
+      result.unchanged += 1;
+      continue;
+    }
     const sessionType =
       envelope.sessionType === "unknown"
         ? inferLegacySessionType(relative(runLogDirectory, path))
         : envelope.sessionType;
-    const metrics = envelope.metrics;
-    const value = {
-      interactionRunId,
-      harness: envelope.harness,
-      harnessSessionKey: envelope.harnessSessionKey,
-      sessionType,
-      triggerKind: existing?.triggerKind ?? null,
-      promptMode: existing?.promptMode ?? sessionType,
-      promptChars: metrics.promptChars,
-      promptContextChangedFiles: existing?.promptContextChangedFiles ?? 0,
-      promptContextPriorDiscussions:
-        existing?.promptContextPriorDiscussions ?? 0,
-      promptContextComments: existing?.promptContextComments ?? 0,
-      assistantTurns: metrics.assistantTurns,
-      assistantCalls: metrics.assistantCalls,
-      toolExecutions: metrics.toolExecutions,
-      viewToolCalls: metrics.viewToolCalls,
-      globToolCalls: metrics.globToolCalls,
-      inputTokens: metrics.inputTokens,
-      outputTokens: metrics.outputTokens,
-      cacheReadTokens: metrics.cacheReadTokens,
-      cacheWriteTokens: metrics.cacheWriteTokens,
-      reasoningTokens: metrics.reasoningTokens,
-      apiDurationMs: metrics.apiDurationMs,
-      usageUnit: metrics.usageUnit,
-      usageAmount: metrics.usageAmount,
-      usageByModelJson: JSON.stringify(metrics.usageByModel),
-      repeatedViewReads: metrics.repeatedViewReads,
-      repeatedViewPathsJson: JSON.stringify(metrics.repeatedViewPaths),
-    };
+    const value = toStoredSessionMetrics(
+      { ...envelope, sessionType },
+      {
+        interactionRunId,
+        triggerKind: existing?.triggerKind ?? null,
+        promptMode: existing?.promptMode ?? sessionType,
+        promptContextChangedFiles: existing?.promptContextChangedFiles ?? 0,
+        promptContextPriorDiscussions:
+          existing?.promptContextPriorDiscussions ?? 0,
+        promptContextComments: existing?.promptContextComments ?? 0,
+      },
+    );
     if (existing && metricsRecordEquals(existing, value)) {
       result.unchanged += 1;
       continue;
@@ -332,24 +324,24 @@ function inferLegacySessionType(path: string): string {
   return "unknown";
 }
 
-export function formatUsageAmount(
+export function usagePresentation(
   unit: string | null,
-  amount: number | null,
-): string {
-  if (amount === null) {
-    return "~";
-  }
-  const display =
-    unit === COPILOT_NANO_AI_UNIT ? amount / 1_000_000_000 : amount;
-  return Number.isInteger(display)
-    ? String(display)
-    : display.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
-}
-
-export function displayUsageUnit(unit: string | null): string {
-  return unit === COPILOT_NANO_AI_UNIT
-    ? "github.copilot.ai-credit"
-    : (unit ?? "usage not reported");
+  adapters: readonly Pick<HarnessDefinition, "usageUnits">[],
+) {
+  const definition = adapters
+    .flatMap((adapter) => adapter.usageUnits)
+    .find((candidate) => candidate.id === unit);
+  const scale = definition?.unitsPerDisplayUnit ?? 1;
+  return {
+    label: definition?.displayUnit ?? unit ?? "usage not reported",
+    format(amount: number | null): string {
+      if (amount === null) return "~";
+      const display = amount / scale;
+      return Number.isInteger(display)
+        ? String(display)
+        : display.toFixed(9).replace(/0+$/, "").replace(/\.$/, "");
+    },
+  };
 }
 
 function buildUnitGroups(

@@ -1,23 +1,25 @@
-import type { HarnessAdapter } from "./adapter.js";
+import type { HarnessAdapter, HarnessRegistration } from "./adapter.js";
 import type { HarnessCatalog } from "./selection.js";
 import type { AppConfig } from "../config.js";
-import { CopilotHarness } from "./copilot/copilot-harness.js";
-import type { ModelCatalogClientFactory } from "./copilot/model-catalog.js";
+import { copilotDefinition } from "./copilot/definition.js";
 
-export function createHarnessCatalog(
+// Keep configuration and reporting available without loading an SDK.
+export const registeredHarnesses: readonly HarnessRegistration[] = [
+  copilotDefinition,
+];
+
+export const defaultHarnessCatalog: HarnessCatalog = {
+  defaultHarness: copilotDefinition.id,
+  adapters: registeredHarnesses,
+};
+
+export async function createHarnessCatalog(
   config: AppConfig,
-  catalogClientFactory?: ModelCatalogClientFactory,
-): HarnessCatalog<HarnessAdapter> {
+): Promise<HarnessCatalog<HarnessAdapter>> {
   return {
     defaultHarness: config.defaultHarness,
-    adapters: [
-      new CopilotHarness(
-        {
-          cliPath: config.copilotCliPath,
-          logLevel: config.copilotSdkLogLevel,
-        },
-        catalogClientFactory,
-      ),
-    ],
+    adapters: await Promise.all(
+      registeredHarnesses.map((entry) => entry.create(config)),
+    ),
   };
 }

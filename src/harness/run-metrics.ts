@@ -1,10 +1,7 @@
+import type { UpsertInteractionRunMetricsInput } from "../storage/contract/index.js";
 import type { HarnessAdapter } from "./adapter.js";
 import type { HarnessRunLogRecord } from "./run-log.js";
 import type { HarnessSessionMetricsEnvelope } from "./types.js";
-
-export interface SummarizeHarnessMetricsOptions {
-  readonly includeLegacyPremiumRequestCost?: boolean;
-}
 
 export type HarnessMetricsInput = Pick<
   HarnessRunLogRecord,
@@ -16,20 +13,63 @@ export type HarnessMetricsInput = Pick<
 export function summarizeHarnessSession(
   record: HarnessRunLogRecord,
   adapters: readonly HarnessAdapter[],
-  options?: SummarizeHarnessMetricsOptions,
 ): HarnessSessionMetricsEnvelope | null {
   if (!record.sessionId) return null;
-  // Only legacy logs lack an identity. Never attribute an unknown harness to Copilot.
-  const harness =
-    record.harness === undefined ? "github.copilot-sdk" : record.harness;
-  const adapter = adapters.find(
-    (candidate) => candidate.metricsName === harness,
+  const adapter = adapters.find((candidate) =>
+    record.harness === undefined
+      ? candidate.acceptsUnmarkedLogs
+      : candidate.metricsName === record.harness,
   );
   if (!adapter) return null;
+  return summarizeSessionMetrics(adapter, record.sessionId, record);
+}
+
+export function summarizeSessionMetrics(
+  adapter: HarnessAdapter,
+  harnessSessionKey: string,
+  record: HarnessMetricsInput,
+): HarnessSessionMetricsEnvelope {
+  const metrics = adapter.summarizeMetrics(record);
+  if (
+    metrics.usageUnit !== null &&
+    !adapter.usageUnits.some(
+      (unit) => unit.id === metrics.usageUnit && !unit.deprecated,
+    )
+  ) {
+    throw new Error(
+      `Harness ${adapter.id} reported an unsupported usage unit ${metrics.usageUnit}`,
+    );
+  }
   return {
-    harness,
-    harnessSessionKey: record.sessionId,
-    sessionType: record.metadata.sessionKind?.trim() || "unknown",
-    metrics: adapter.summarizeMetrics(record, options),
+    harness: adapter.metricsName,
+    harnessSessionKey,
+    sessionType: record.metadata?.sessionKind?.trim() || "unknown",
+    metrics,
+  };
+}
+
+export type SessionMetricsContext = Pick<
+  UpsertInteractionRunMetricsInput,
+  | "interactionRunId"
+  | "triggerKind"
+  | "promptMode"
+  | "promptContextChangedFiles"
+  | "promptContextPriorDiscussions"
+  | "promptContextComments"
+>;
+
+export function toStoredSessionMetrics(
+  envelope: HarnessSessionMetricsEnvelope,
+  context: SessionMetricsContext,
+): UpsertInteractionRunMetricsInput {
+  const { usageByModel, repeatedViewPaths, ...counters } = envelope.metrics;
+  return {
+    ...counters,
+    ...context,
+    harness: envelope.harness,
+    harnessSessionKey: envelope.harnessSessionKey,
+    sessionType: envelope.sessionType,
+    usageByModelJson: JSON.stringify(usageByModel),
+    repeatedViewPathsJson: JSON.stringify(repeatedViewPaths),
   };
 }
