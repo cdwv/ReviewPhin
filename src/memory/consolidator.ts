@@ -58,7 +58,7 @@ export class ProjectMemoryConsolidator {
           null,
         runDirectory: input.logging?.runDirectory,
         pathSegments: [
-          ...(input.logging?.pathSegments ?? ["copilot"]),
+          ...(input.logging?.pathSegments ?? []),
           "memory-consolidation",
           createId("session"),
         ],
@@ -73,7 +73,7 @@ export class ProjectMemoryConsolidator {
 
     return parseCoalescedEntries(
       response.parsed,
-      response.response?.data.content,
+      response.response?.content,
       response.parseError?.message,
     );
   }

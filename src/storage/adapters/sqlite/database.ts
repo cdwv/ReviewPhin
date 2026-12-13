@@ -60,7 +60,7 @@ import type {
   UpsertModelProfileInput,
 } from "../../contract/index.js";
 import { applySqliteMigrations } from "./migrations.js";
-import { resolveModelProfileUpsertInput } from "../../model-profile-upsert.js";
+import { mergeModelProfileInput } from "../../model-profile-upsert.js";
 import type { Logger } from "pino";
 import type { SqlValue } from "./types.js";
 import { buildSqlPlaceholders, WHERE_OPERATORS } from "./where-operators.js";
@@ -508,7 +508,7 @@ export class SqliteStoreDatabase {
         .prepare("SELECT * FROM model_profiles WHERE name = ?")
         .get(input.name) as Row | undefined;
       const existing = existingRow ? mapModelProfileRow(existingRow) : null;
-      const resolvedInput = resolveModelProfileUpsertInput(existing, input);
+      const resolvedInput = mergeModelProfileInput(existing, input);
 
       if (resolvedInput.isDefault) {
         database
@@ -523,6 +523,7 @@ export class SqliteStoreDatabase {
           `
           INSERT INTO model_profiles (
             name,
+            harness,
             provider_base_url,
             provider_type,
             wire_api,
@@ -536,8 +537,9 @@ export class SqliteStoreDatabase {
             created_at,
             updated_at
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(name) DO UPDATE SET
+            harness = excluded.harness,
             provider_base_url = excluded.provider_base_url,
             provider_type = excluded.provider_type,
             wire_api = excluded.wire_api,
@@ -553,6 +555,7 @@ export class SqliteStoreDatabase {
         )
         .run(
           input.name,
+          resolvedInput.harness,
           resolvedInput.providerBaseUrl,
           resolvedInput.providerType,
           resolvedInput.wireApi,
@@ -1667,6 +1670,7 @@ export class SqliteStoreDatabase {
   ): Promise<ModelProfileRecord> {
     return this.upsertModelProfile({
       name: entity.name,
+      harness: entity.harness,
       providerBaseUrl: entity.providerBaseUrl,
       providerType: entity.providerType,
       wireApi: entity.wireApi,
@@ -3186,6 +3190,7 @@ function toNamedParameter(column: string): string {
 function mapModelProfileRow(row: Row): ModelProfileRecord {
   return {
     name: asString(row.name),
+    harness: asNullableString(row.harness),
     providerBaseUrl: asNullableString(row.provider_base_url),
     providerType: asNullableProviderType(row.provider_type),
     wireApi: asNullableWireApi(row.wire_api),

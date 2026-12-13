@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -30,6 +30,7 @@ vi.mock("@github/copilot-sdk", () => ({
 
 import { CopilotClient } from "@github/copilot-sdk";
 import type { SessionEvent } from "@github/copilot-sdk";
+import { CopilotHarness } from "../src/harness/copilot/copilot-harness.js";
 import {
   HarnessSessionRuntime,
   HarnessStructuredOutputError,
@@ -64,6 +65,7 @@ describe("HarnessSessionRuntime", () => {
         });
         createSessionMock.mockResolvedValue(session);
         const runtime = new HarnessSessionRuntime({
+          adapters: [new CopilotHarness()],
           logger: createLogger(),
           runLogDir: tmpPath(),
           timeoutMs: 60000,
@@ -125,6 +127,7 @@ describe("HarnessSessionRuntime", () => {
         );
         createSessionMock.mockResolvedValue(createSession());
         const runtime = new HarnessSessionRuntime({
+          adapters: [new CopilotHarness()],
           logger: createLogger(),
           runLogDir: join(root, "logs"),
           timeoutMs: 1000,
@@ -136,10 +139,8 @@ describe("HarnessSessionRuntime", () => {
             ...createModelConfig(),
             ...(customProvider
               ? {
-                  provider: {
-                    baseUrl: "http://llm.internal/v1",
-                    type: "openai" as const,
-                  },
+                  providerBaseUrl: "http://llm.internal/v1",
+                  providerType: "openai" as const,
                 }
               : {}),
           },
@@ -175,12 +176,15 @@ describe("HarnessSessionRuntime", () => {
     },
   );
   beforeEach(() => {
+    // Keep exact SDK timeout assertions independent of the wall clock.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now());
     createSessionMock.mockReset();
     listModelsMock.mockReset();
     startMock.mockReset();
     stopMock.mockReset();
     vi.mocked(CopilotClient).mockClear();
   });
+  afterEach(() => vi.restoreAllMocks());
 
   it("registers typed tools and subagents through the session allowlist", async () => {
     const load = vi.fn(async () => ({
@@ -198,6 +202,7 @@ describe("HarnessSessionRuntime", () => {
     stopMock.mockResolvedValue(undefined);
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -261,6 +266,7 @@ describe("HarnessSessionRuntime", () => {
     startMock.mockResolvedValue(undefined);
     stopMock.mockResolvedValue(undefined);
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -312,6 +318,7 @@ describe("HarnessSessionRuntime", () => {
     stopMock.mockResolvedValue(undefined);
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -322,10 +329,8 @@ describe("HarnessSessionRuntime", () => {
       prompt: "Review this.",
       modelConfig: {
         ...createModelConfig(),
-        provider: {
-          baseUrl: "http://llm.internal/v1",
-          type: "openai",
-        },
+        providerBaseUrl: "http://llm.internal/v1",
+        providerType: "openai",
       },
       model: "custom-review",
       tools: ["glob", "rg", "view"],
@@ -334,11 +339,64 @@ describe("HarnessSessionRuntime", () => {
 
     const sessionOptions = createSessionMock.mock.calls[0]?.[0];
     expect(sessionOptions.provider).toEqual({
+      wireApi: "responses",
       baseUrl: "http://llm.internal/v1",
       type: "openai",
     });
     expect(sessionOptions.enableConfigDiscovery).toBe(false);
     expect(sessionOptions).not.toHaveProperty("workingDirectory");
+  });
+
+  it("keeps provider credentials out of native auth and writes the existing Copilot review path", async ({
+    onTestFinished,
+  }) => {
+    const root = await mkdtemp(join(tmpdir(), "reviewphin-provider-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    const usage = createUsageEvent("event_1");
+    createSessionMock.mockResolvedValue(createSession({ events: [usage] }));
+    const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
+      logger: createLogger(),
+      runLogDir: root,
+      timeoutMs: 1_000,
+      maxPromptMemoryChars: 5_000,
+    });
+    const result = await runtime.run({
+      prompt: "Review this.",
+      modelConfig: {
+        ...createModelConfig(),
+        providerBaseUrl: "https://llm.example.com/v1",
+        providerType: "openai",
+        wireApi: "completions",
+        authToken: "provider-key",
+      },
+      tools: [],
+      subagents: [],
+      logging: {
+        interactionRunId: "run_1",
+        interactionJobId: null,
+        tenantId: null,
+        runDirectory: join(root, "run_1"),
+        pathSegments: ["reviewer"],
+      },
+    });
+    expect(CopilotClient).toHaveBeenCalledWith({});
+    expect(createSessionMock.mock.calls[0]?.[0].provider).toEqual({
+      baseUrl: "https://llm.example.com/v1",
+      type: "openai",
+      wireApi: "completions",
+      apiKey: "provider-key",
+    });
+    const raw = await readFile(
+      join(root, "run_1", "copilot", "reviewer", "session.json"),
+      "utf8",
+    );
+    expect(raw).not.toContain("provider-key");
+    expect(JSON.parse(raw)).toMatchObject({
+      harness: "github.copilot-sdk",
+      events: [usage],
+      response: result.response,
+    });
   });
 
   it("omits reasoningEffort from createSession when no effort is requested", async () => {
@@ -347,6 +405,7 @@ describe("HarnessSessionRuntime", () => {
     stopMock.mockResolvedValue(undefined);
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -373,6 +432,7 @@ describe("HarnessSessionRuntime", () => {
     stopMock.mockResolvedValue(undefined);
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -401,6 +461,7 @@ describe("HarnessSessionRuntime", () => {
     stopMock.mockResolvedValue(undefined);
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -417,6 +478,7 @@ describe("HarnessSessionRuntime", () => {
         subagents: [],
       }),
     ).rejects.toThrow('does not support reasoning effort "xhigh"');
+    expect(stopMock).toHaveBeenCalledOnce();
   });
 
   it("emits best-effort in-memory metrics on success and session failure", async () => {
@@ -434,6 +496,7 @@ describe("HarnessSessionRuntime", () => {
     startMock.mockResolvedValue(undefined);
     stopMock.mockResolvedValue(undefined);
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -509,6 +572,7 @@ describe("HarnessSessionRuntime", () => {
     startMock.mockResolvedValue(undefined);
     stopMock.mockResolvedValue(undefined);
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -519,7 +583,6 @@ describe("HarnessSessionRuntime", () => {
       prompt: "Review this.",
       modelConfig: {
         ...createModelConfig(),
-        provider: { baseUrl: "http://llm.internal/v1", type: "openai" },
         providerBaseUrl: "http://llm.internal/v1",
         providerType: "openai",
       },
@@ -552,6 +615,7 @@ describe("HarnessSessionRuntime", () => {
     stopMock.mockResolvedValue(undefined);
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -591,6 +655,7 @@ describe("HarnessSessionRuntime", () => {
     stopMock.mockResolvedValue(undefined);
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -635,6 +700,7 @@ describe("HarnessSessionRuntime", () => {
     const onMetrics = vi.fn(async () => {});
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -698,6 +764,7 @@ describe("HarnessSessionRuntime", () => {
     stopMock.mockResolvedValue(undefined);
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -739,6 +806,7 @@ describe("HarnessSessionRuntime", () => {
     stopMock.mockResolvedValue(undefined);
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -778,6 +846,7 @@ describe("HarnessSessionRuntime", () => {
     stopMock.mockResolvedValue(undefined);
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -791,7 +860,7 @@ describe("HarnessSessionRuntime", () => {
       subagents: [],
     });
 
-    expect(result.response?.data.content).toBe("not json");
+    expect(result.response?.content).toBe("not json");
     expect(session.sendAndWait).toHaveBeenCalledOnce();
   });
 
@@ -822,6 +891,7 @@ describe("HarnessSessionRuntime", () => {
     stopMock.mockResolvedValue(undefined);
 
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger: createLogger(),
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -883,6 +953,7 @@ describe("HarnessSessionRuntime", () => {
 
     const logger = createLogger();
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger,
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -962,6 +1033,7 @@ describe("HarnessSessionRuntime", () => {
 
     const logger = createLogger();
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger,
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -1033,6 +1105,7 @@ describe("HarnessSessionRuntime", () => {
 
     const logger = createLogger();
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger,
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -1094,6 +1167,7 @@ describe("HarnessSessionRuntime", () => {
 
     const logger = createLogger();
     const runtime = new HarnessSessionRuntime({
+      adapters: [new CopilotHarness()],
       logger,
       runLogDir: tmpPath(),
       timeoutMs: 1_000,
@@ -1221,13 +1295,15 @@ function createLogger() {
 function createModelConfig(): HarnessModelConfig {
   return {
     modelProfileName: "default",
+    harness: "copilot",
+    harnessSource: "default",
     selectionSource: "default",
     reviewModel: "gpt-5.4",
     textGenerationModel: "gpt-5.4-mini",
     reviewReasoningEffort: null,
     textGenerationReasoningEffort: null,
     authToken: null,
-    provider: undefined,
+    wireApi: null,
     providerBaseUrl: null,
     providerType: null,
   };
@@ -1236,13 +1312,15 @@ function createModelConfig(): HarnessModelConfig {
 function createFallbackModelConfig(): HarnessModelConfig {
   return {
     modelProfileName: null,
+    harness: "copilot",
+    harnessSource: "default",
     selectionSource: "fallback",
     reviewModel: null,
     textGenerationModel: null,
     reviewReasoningEffort: null,
     textGenerationReasoningEffort: null,
     authToken: null,
-    provider: undefined,
+    wireApi: null,
     providerBaseUrl: null,
     providerType: null,
   };

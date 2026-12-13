@@ -1,3 +1,8 @@
+import {
+  defaultHarnessCatalog,
+  resolveProfileHarness,
+  type HarnessCatalog,
+} from "../harness/selection.js";
 import type {
   ModelProfileRecord,
   ModelReasoningEffort,
@@ -6,6 +11,7 @@ import type {
 
 export interface ResolvedModelProfileUpsertInput {
   readonly name: string;
+  readonly harness: string | null;
   readonly providerBaseUrl: string | null;
   readonly providerType: "openai" | "azure" | "anthropic" | null;
   readonly wireApi: "completions" | "responses" | null;
@@ -22,6 +28,18 @@ export interface ResolvedModelProfileUpsertInput {
 export function resolveModelProfileUpsertInput(
   existing: ModelProfileRecord | null,
   input: UpsertModelProfileInput,
+  catalog: HarnessCatalog = defaultHarnessCatalog,
+): ResolvedModelProfileUpsertInput {
+  const resolved = mergeModelProfileInput(existing, input);
+  resolveProfileHarness(resolved, catalog);
+  return resolved;
+}
+
+// Raw adapter writes also copy profiles during storage migrations. Preserve their
+// stored harness IDs independently of the server performing the copy.
+export function mergeModelProfileInput(
+  existing: ModelProfileRecord | null,
+  input: UpsertModelProfileInput,
 ): ResolvedModelProfileUpsertInput {
   const providerBaseUrl = resolveDefined(
     input.providerBaseUrl,
@@ -36,8 +54,9 @@ export function resolveModelProfileUpsertInput(
     providerType = null;
   }
 
-  const resolved = {
+  return {
     name: input.name,
+    harness: resolveDefined(input.harness, existing?.harness ?? null),
     providerBaseUrl,
     providerType,
     wireApi: resolveDefined(input.wireApi, existing?.wireApi ?? null),
@@ -68,20 +87,6 @@ export function resolveModelProfileUpsertInput(
     ),
     isDefault: resolveDefined(input.isDefault, existing?.isDefault ?? false),
   };
-
-  if (!resolved.providerBaseUrl && resolved.providerType) {
-    throw new Error("provider type requires --base-url");
-  }
-
-  if (!resolved.providerBaseUrl && resolved.wireApi) {
-    throw new Error("wire api requires --base-url");
-  }
-
-  if (resolved.providerBaseUrl && !resolved.reviewModel) {
-    throw new Error("custom providers require --review-model");
-  }
-
-  return resolved;
 }
 
 function resolveDefined<T>(value: T | undefined, fallback: T): T {

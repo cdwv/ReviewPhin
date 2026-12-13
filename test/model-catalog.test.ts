@@ -1,7 +1,7 @@
 import type { CopilotClientOptions, ModelInfo } from "@github/copilot-sdk";
 import { describe, expect, it, vi } from "vitest";
 
-import { discoverAvailableModels } from "../src/review/model-catalog.js";
+import { discoverAvailableModels } from "../src/harness/copilot/model-catalog.js";
 
 function model(id: string, overrides: Partial<ModelInfo> = {}): ModelInfo {
   return {

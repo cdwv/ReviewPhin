@@ -7,6 +7,7 @@ import ensureV002CtdsExist, {
 import ensureV003CtdsExist, {
   V003_CTDS,
 } from "../src/storage/adapters/flotiq/migrations/v003.js";
+import ensureV008CtdsExist from "../src/storage/adapters/flotiq/migrations/v008.js";
 import ensureV006CtdsExist from "../src/storage/adapters/flotiq/migrations/v006.js";
 
 type FieldMeta = {
@@ -349,6 +350,72 @@ describe("Flotiq v006 session metrics migration", () => {
       if (field === "premiumRequests") continue;
       expect(finalFieldMeta?.[field]?.helpText, field).toBe(meta.helpText);
     }
+  });
+});
+
+describe("Flotiq v008 model profile migration", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("resumes a failed page, keeps existing pins, and leaves completed batches alone", async () => {
+    let ctd = {
+      ...structuredClone(
+        V002_CTDS.find((item) => item.name === "model_profile")!,
+      ),
+      id: "profile-ctd",
+    };
+    const originalOrder = [...ctd.metaDefinition.order];
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (_url, init) => {
+        if (init?.method === "PUT") ctd = JSON.parse(String(init.body));
+        return Response.json(ctd);
+      });
+    const data = Array.from({ length: 103 }, (_, i) => ({
+      id: String(i),
+      name: "profile-" + i,
+      authToken: "fixture",
+      internal: { createdAt: "original" },
+      harness: i === 102 ? "already-set" : i === 101 ? "" : undefined,
+    }));
+    let fail = true;
+    const batchUpdate = vi.fn(async (batch: typeof data) => {
+      if (batch.length < 100 && fail) {
+        fail = false;
+        return { batch_error_count: 1 };
+      }
+      for (const profile of batch) {
+        expect(profile).not.toHaveProperty("internal");
+        expect(profile.authToken).toBe("fixture");
+        Object.assign(data[Number(profile.id)]!, profile);
+      }
+      return { batch_error_count: 0 };
+    });
+    const list = vi.fn(
+      async ({ page, limit }: { page: number; limit: number }) => ({
+        data: data.slice((page - 1) * limit, page * limit),
+        total_pages: 2,
+      }),
+    );
+    const client = {
+      content: { model_profile: { list, batchUpdate } },
+    } as never;
+    await expect(ensureV008CtdsExist("fixture", client)).rejects.toThrow(
+      "backfill failed",
+    );
+    await ensureV008CtdsExist("fixture", client);
+    await ensureV008CtdsExist("fixture", client);
+    expect(batchUpdate.mock.calls.map(([batch]) => batch.length)).toEqual([
+      100, 2, 2,
+    ]);
+    expect(data.slice(0, 102).every((p) => p.harness === "copilot")).toBe(true);
+    expect(data[102]?.harness).toBe("already-set");
+    expect(ctd.metaDefinition.order).toEqual([...originalOrder, "harness"]);
+    expect(
+      ctd.schemaDefinition.allOf.find((part) => part.properties)?.properties,
+    ).toHaveProperty("harness.type", "string");
+    expect(
+      fetch.mock.calls.filter(([, init]) => init?.method === "PUT"),
+    ).toHaveLength(1);
   });
 });
 

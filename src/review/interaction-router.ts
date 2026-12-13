@@ -107,7 +107,7 @@ export class InteractionRouter {
           interactionRunId: logging?.interactionRunId ?? null,
           interactionJobId: logging?.interactionJobId ?? null,
           tenantId: logging?.tenantId ?? null,
-          pathSegments: ["copilot", "routing"],
+          pathSegments: ["routing"],
           sessionKind: "routing",
         },
         prompt: [

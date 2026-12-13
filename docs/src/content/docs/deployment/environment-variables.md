@@ -50,7 +50,8 @@ Persisted interaction jobs are the queue source of truth. Enabled runner process
 | Variable                                             | Default                             | Purpose                                                                        |
 | ---------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------ |
 | `GH_TOKEN` / `GITHUB_TOKEN` / `COPILOT_GITHUB_TOKEN` | required for Copilot mode           | GitHub PAT with **Copilot Requests** permission, used by the Copilot CLI path. |
-| `COPILOT_TIMEOUT_MS`                                 | `180000`                            | Model session timeout in milliseconds.                                         |
+| `REVIEWPHIN_DEFAULT_HARNESS`                         | `copilot`                         | Harness for unpinned profiles and runs without a profile. Only `copilot` is supported. |
+| `REVIEWPHIN_HARNESS_TIMEOUT_MS`                      | `180000`                            | Model session timeout in milliseconds. Falls back to `COPILOT_TIMEOUT_MS` when unset. |
 | `COPILOT_SDK_LOG_LEVEL`                              | unset                               | SDK log verbosity: `none`, `error`, `warning`, `info`, `debug`, or `all`.      |
 | `COPILOT_CLI_PATH`                                   | image sets `/usr/local/bin/copilot` | Path to the Copilot CLI binary.                                                |
 | `REVIEWPHIN_MEMORY_ENABLED`                          | `true`                              | Enable per-project memory.                                                     |

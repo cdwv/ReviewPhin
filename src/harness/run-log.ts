@@ -1,18 +1,19 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { AssistantMessageEvent, SessionEvent } from "@github/copilot-sdk";
-
 import type { ModelReasoningEffort } from "../storage/contract/index.js";
 import type { RepositoryCustomizations } from "./repository-customizations.js";
 import { summarizeHarnessParseError } from "./response-format.js";
 import type {
+  HarnessAssistantMessage,
+  HarnessEvent,
   HarnessRunLoggingContext,
   HarnessRunMetadata,
   HarnessRunParseError,
 } from "./types.js";
 
 interface HarnessRunLogOptions {
+  harness: string;
   logDir: string;
   prompt: string;
   model?: string | undefined;
@@ -27,30 +28,28 @@ interface SerializedError {
   stack?: string | undefined;
 }
 
-interface SerializedResponse {
-  messageId: string;
-  requestId: string | null;
-  content: string;
+export interface AttemptModelUsage {
+  model: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  reasoningTokens: number | null;
+  durationMs: number | null;
+  premiumRequestCost: number | null;
+  nanoAiu: number | null;
 }
 
 interface HarnessStructuredOutputAttemptRecord {
   attempt: number;
   correctionAttempt: number;
   durationMs: number;
-  response: SerializedResponse | null;
+  response: HarnessAssistantMessage | null;
   failure: ReturnType<typeof summarizeHarnessParseError> | null;
-  modelUsage: Array<{
-    model: string;
-    inputTokens: number | null;
-    outputTokens: number | null;
-    reasoningTokens: number | null;
-    durationMs: number | null;
-    premiumRequestCost: number | null;
-    nanoAiu: number | null;
-  }>;
+  modelUsage: AttemptModelUsage[];
 }
 
 export interface HarnessRunLogRecord {
+  /** Absent in legacy Copilot logs. */
+  harness?: string;
   repositoryCustomizations?: Omit<RepositoryCustomizations, "instructions">;
   startedAt: string;
   finishedAt: string | null;
@@ -67,10 +66,10 @@ export interface HarnessRunLogRecord {
     sessionKind: string | null;
   };
   prompt: string;
-  response: SerializedResponse | null;
+  response: HarnessAssistantMessage | null;
   structuredOutputAttempts: HarnessStructuredOutputAttemptRecord[];
   error: SerializedError | null;
-  events: SessionEvent[];
+  events: HarnessEvent[];
 }
 
 export class HarnessRunLog {
@@ -88,6 +87,7 @@ export class HarnessRunLog {
   public constructor(options: HarnessRunLogOptions) {
     this.logDir = options.logDir;
     this.record = {
+      harness: options.harness,
       startedAt: new Date().toISOString(),
       finishedAt: null,
       sessionId: null,
@@ -118,41 +118,31 @@ export class HarnessRunLog {
     this.record.sessionId = sessionId;
   }
 
-  public appendEvent(event: SessionEvent): void {
+  public appendEvent(event: HarnessEvent): void {
     this.record.events.push(event);
   }
 
-  public setResponse(response: AssistantMessageEvent | undefined): void {
-    this.record.response = serializeResponse(response);
+  public setResponse(response: HarnessAssistantMessage | undefined): void {
+    this.record.response = response ?? null;
   }
 
   public appendStructuredOutputAttempt(input: {
     attempt: number;
     correctionAttempt: number;
     durationMs: number;
-    response: AssistantMessageEvent | undefined;
+    response: HarnessAssistantMessage | undefined;
     parseError: HarnessRunParseError | undefined;
-    events: SessionEvent[];
+    modelUsage: AttemptModelUsage[];
   }): void {
     this.record.structuredOutputAttempts.push({
       attempt: input.attempt,
       correctionAttempt: input.correctionAttempt,
       durationMs: input.durationMs,
-      response: serializeResponse(input.response),
+      response: input.response ?? null,
       failure: input.parseError
         ? summarizeHarnessParseError(input.parseError)
         : null,
-      modelUsage: input.events
-        .filter((event) => event.type === "assistant.usage")
-        .map((event) => ({
-          model: event.data.model,
-          inputTokens: event.data.inputTokens ?? null,
-          outputTokens: event.data.outputTokens ?? null,
-          reasoningTokens: event.data.reasoningTokens ?? null,
-          durationMs: event.data.duration ?? null,
-          premiumRequestCost: event.data.cost ?? null,
-          nanoAiu: event.data.copilotUsage?.totalNanoAiu ?? null,
-        })),
+      modelUsage: input.modelUsage,
     });
   }
 
@@ -166,20 +156,6 @@ export class HarnessRunLog {
     await writeFile(this.path, JSON.stringify(this.record, null, 2), "utf8");
     return this.path;
   }
-}
-
-function serializeResponse(
-  response: AssistantMessageEvent | undefined,
-): SerializedResponse | null {
-  if (!response) {
-    return null;
-  }
-
-  return {
-    messageId: response.data.messageId,
-    requestId: response.data.requestId ?? null,
-    content: response.data.content,
-  };
 }
 
 function serializeError(error: unknown): SerializedError {

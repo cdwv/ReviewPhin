@@ -8,9 +8,7 @@ import { InteractionRunArtifacts } from "../src/review/run-artifacts.js";
 
 describe("InteractionRunArtifacts", () => {
   it("writes app and platform HTTP logs into the review run directory", async () => {
-    const rootDir = await mkdtemp(
-      join(tmpdir(), "reviewphin-run-logs-"),
-    );
+    const rootDir = await mkdtemp(join(tmpdir(), "reviewphin-run-logs-"));
     const artifacts = new InteractionRunArtifacts(rootDir, "run_123");
 
     await artifacts.initialize();
@@ -52,15 +50,11 @@ describe("InteractionRunArtifacts", () => {
       requestId: "req_1",
       status: 400,
     });
-    expect(artifacts.copilotDirectory).toBe(
-      join(rootDir, "run_123", "copilot"),
-    );
+    expect(artifacts.runDirectory).toBe(join(rootDir, "run_123"));
   });
 
   it("writes JSON artifacts into nested directories using platform-safe paths", async () => {
-    const rootDir = await mkdtemp(
-      join(tmpdir(), "reviewphin-run-logs-"),
-    );
+    const rootDir = await mkdtemp(join(tmpdir(), "reviewphin-run-logs-"));
     const artifacts = new InteractionRunArtifacts(rootDir, "run_123");
 
     await artifacts.writeJsonArtifact(

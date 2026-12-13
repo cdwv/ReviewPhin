@@ -61,13 +61,13 @@ function makeJob(
 
 const QUEUED_AFTER = "2020-01-01T00:00:00.000Z";
 
-describe("storage-v007 contract history", () => {
-  it("reports storage-v007 as the current breaking revision", () => {
-    expect(CURRENT_STORAGE_CONTRACT_REVISION).toBe("storage-v007");
+describe("storage-v008 contract history", () => {
+  it("reports storage-v008 as the current breaking revision", () => {
+    expect(CURRENT_STORAGE_CONTRACT_REVISION).toBe("storage-v008");
     const last = STORAGE_CONTRACT_HISTORY.at(-1);
-    expect(last?.id).toBe("storage-v007");
+    expect(last?.id).toBe("storage-v008");
     expect(last?.changeKind).toBe("breaking");
-    expect(last?.affectedSurfaces).toContain("interaction-requests");
+    expect(last?.affectedSurfaces).toContain("model-profiles");
   });
 
   it("keeps historical revisions unchanged", () => {
@@ -80,16 +80,17 @@ describe("storage-v007 contract history", () => {
       "storage-v005",
       "storage-v006",
       "storage-v007",
+      "storage-v008",
     ]);
   });
 });
 
 describe("sqlite adapter revision", () => {
-  it("reports storage-v007", () => {
+  it("reports storage-v008", () => {
     const provider = new SqliteStorageProvider({
       databasePath: ":memory:",
     });
-    expect(provider.getSupportedStorageContract()).toBe("storage-v007");
+    expect(provider.getSupportedStorageContract()).toBe("storage-v008");
   });
 });
 
@@ -1070,13 +1071,13 @@ describe("sqlite claim-aware interaction job store", () => {
 });
 
 describe("flotiq adapter revision", () => {
-  it("reports storage-v007 without touching the network", async () => {
+  it("reports storage-v008 without touching the network", async () => {
     // Import lazily so the SDK mock in other suites does not interfere.
     const { createStorageProvider } =
       await import("../src/storage/adapters/flotiq/entrypoint.js");
     const provider = createStorageProvider({
       env: { FLOTIQ_API_KEY: "test-key" },
     });
-    expect(provider.getSupportedStorageContract()).toBe("storage-v007");
+    expect(provider.getSupportedStorageContract()).toBe("storage-v008");
   });
 });

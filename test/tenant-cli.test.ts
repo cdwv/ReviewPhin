@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { describe, expect, it, vi } from "vitest";
 
-import type * as ModelCatalogModule from "../src/review/model-catalog.js";
+import type * as ModelCatalogModule from "../src/harness/copilot/model-catalog.js";
 import { runCli } from "../src/cli.js";
 import { createLogger } from "../src/logger.js";
 import GitLabPlatform from "../src/platforms/gitlab/platform.js";
@@ -18,7 +18,7 @@ import { TenantRegistry } from "../src/tenants/tenant-registry.js";
 import { createGitLabTenantInput } from "./helpers/gitlab-tenant.js";
 import { openSqliteTestStorage } from "./helpers/storage.js";
 
-vi.mock("../src/review/model-catalog.js", async (importOriginal) => {
+vi.mock("../src/harness/copilot/model-catalog.js", async (importOriginal) => {
   const actual = await importOriginal<typeof ModelCatalogModule>();
   const models = ["custom-review", "custom-text", "gpt-5.4", "gpt-5.6"].map(
     (id) => ({

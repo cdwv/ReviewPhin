@@ -3,6 +3,31 @@ import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 
 describe("loadConfig", () => {
+  it("only accepts registered default harnesses", () => {
+    expect(loadConfig({}).defaultHarness).toBe("copilot");
+    expect(
+      loadConfig({ REVIEWPHIN_DEFAULT_HARNESS: "copilot" }).defaultHarness,
+    ).toBe("copilot");
+    expect(() => loadConfig({ REVIEWPHIN_DEFAULT_HARNESS: "codex" })).toThrow(
+      "REVIEWPHIN_DEFAULT_HARNESS",
+    );
+  });
+
+  it("uses the shared harness timeout, falling back to the legacy Copilot setting", () => {
+    expect(loadConfig({}).harnessTimeoutMs).toBe(180000);
+    expect(loadConfig({ COPILOT_TIMEOUT_MS: "5000" }).harnessTimeoutMs).toBe(
+      5000,
+    );
+    expect(
+      loadConfig({
+        REVIEWPHIN_HARNESS_TIMEOUT_MS: "8000",
+        COPILOT_TIMEOUT_MS: "invalid",
+      }).harnessTimeoutMs,
+    ).toBe(8000);
+    expect(() => loadConfig({ REVIEWPHIN_HARNESS_TIMEOUT_MS: "0" })).toThrow();
+    expect(() => loadConfig({ COPILOT_TIMEOUT_MS: "-1" })).toThrow();
+  });
+
   it("parses the comment debounce setting including zero and rejects invalid durations", () => {
     expect(loadConfig({}).jobDebounceMs).toBe(15000);
     expect(loadConfig({ REVIEWPHIN_JOB_DEBOUNCE: "0" }).jobDebounceMs).toBe(0);

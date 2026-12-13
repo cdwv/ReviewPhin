@@ -394,7 +394,8 @@ All variables are optional unless noted. For local Docker from source, put them 
 | `REVIEWPHIN_MAX_QUEUED_JOB_AGE_MS`                   | `21600000`                       | Max age from original enqueue before a queued job is expired (positive integer)    |
 | `REVIEWPHIN_JOB_LEASE_MS`                            | `120000`                         | Claim lease; heartbeat renews at one third of it (minimum `1000`)                  |
 | `REVIEWPHIN_JOB_RUNNER_ENABLED`                      | `true`                           | Set `false` for HTTP-only replicas that never claim or execute jobs                |
-| `COPILOT_TIMEOUT_MS`                                 | `180000`                         | Model session timeout in milliseconds                                              |
+| `REVIEWPHIN_DEFAULT_HARNESS`                         | `copilot`                         | Harness for unpinned profiles and runs without a profile. Only `copilot` is supported. |
+| `REVIEWPHIN_HARNESS_TIMEOUT_MS`                      | `180000`                         | Model session timeout in milliseconds. Falls back to `COPILOT_TIMEOUT_MS` when unset. |
 | `COPILOT_SDK_LOG_LEVEL`                              | _(none)_                         | SDK log verbosity: `none` \| `error` \| `warning` \| `info` \| `debug` \| `all`    |
 | `COPILOT_CLI_PATH`                                   | `/usr/local/bin/copilot` (image) | Path to the Copilot CLI binary                                                     |
 | `REVIEWPHIN_MEMORY_ENABLED`                          | `true`                           | Enable per-project memory                                                          |

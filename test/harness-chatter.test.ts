@@ -11,15 +11,13 @@ describe("HarnessChatterRunner", () => {
   it("uses the text-generation model and memory-only tool exposure for memory passes", async () => {
     const run = vi.fn(async () => ({
       response: {
-        data: {
-          content: JSON.stringify({
-            memory: {
-              status: "written",
-              summary: "Saved a durable tone preference.",
-            },
-            replies: [],
-          }),
-        },
+        content: JSON.stringify({
+          memory: {
+            status: "written",
+            summary: "Saved a durable tone preference.",
+          },
+          replies: [],
+        }),
       },
       parsed: {
         memory: {
@@ -93,7 +91,7 @@ describe("HarnessChatterRunner", () => {
       modelConfig: createModelConfig(),
       harnessRuntime: {
         run: vi.fn(async () => ({
-          response: { data: { content: "{}" } },
+          response: { content: "{}" },
           parsed: { replies: [] },
           events: [],
         })),
@@ -122,12 +120,10 @@ describe("HarnessChatterRunner", () => {
   it("exposes read-only repository tools for reply passes", async () => {
     const run = vi.fn(async () => ({
       response: {
-        data: {
-          content: JSON.stringify({
-            memory: null,
-            replies: [],
-          }),
-        },
+        content: JSON.stringify({
+          memory: null,
+          replies: [],
+        }),
       },
       parsed: {
         memory: null,
@@ -196,9 +192,7 @@ describe("HarnessChatterRunner", () => {
 
   it("passes the text-generation reasoning effort for reply passes", async () => {
     const run = vi.fn(async () => ({
-      response: {
-        data: { content: JSON.stringify({ memory: null, replies: [] }) },
-      },
+      response: { content: JSON.stringify({ memory: null, replies: [] }) },
       parsed: { memory: null, replies: [] },
       events: [],
     }));
@@ -231,9 +225,7 @@ describe("HarnessChatterRunner", () => {
 
   it("omits reasoningEffort from the chatter run spec when text-generation effort is null", async () => {
     const run = vi.fn(async () => ({
-      response: {
-        data: { content: JSON.stringify({ memory: null, replies: [] }) },
-      },
+      response: { content: JSON.stringify({ memory: null, replies: [] }) },
       parsed: { memory: null, replies: [] },
       events: [],
     }));
@@ -271,9 +263,7 @@ describe("HarnessChatterRunner", () => {
       harnessRuntime: {
         run: vi.fn(async () => ({
           response: {
-            data: {
-              content: 'Good question first.\n\n{"note":"ignored here"}',
-            },
+            content: 'Good question first.\n\n{"note":"ignored here"}',
           },
           parsed: {
             memory: null,
@@ -340,15 +330,13 @@ describe("HarnessChatterRunner", () => {
       harnessRuntime: {
         run: vi.fn(async () => ({
           response: {
-            data: {
-              content: JSON.stringify({
-                memory: {
-                  status: "skipped",
-                  summary: "",
-                },
-                replies: [],
-              }),
-            },
+            content: JSON.stringify({
+              memory: {
+                status: "skipped",
+                summary: "",
+              },
+              replies: [],
+            }),
           },
           parsed: {
             memory: {
@@ -400,9 +388,7 @@ describe("HarnessChatterRunner", () => {
       harnessRuntime: {
         run: vi.fn(async () => ({
           response: {
-            data: {
-              content: "Not valid structured output",
-            },
+            content: "Not valid structured output",
           },
           parseError: {
             reason: "schema-mismatch",
@@ -449,13 +435,15 @@ describe("HarnessChatterRunner", () => {
 function createModelConfig(): HarnessModelConfig {
   return {
     modelProfileName: "default",
+    harness: "copilot",
+    harnessSource: "default",
     selectionSource: "default",
     reviewModel: "gpt-5.4",
     textGenerationModel: "gpt-5.4-mini",
     reviewReasoningEffort: null,
     textGenerationReasoningEffort: null,
     authToken: null,
-    provider: undefined,
+    wireApi: null,
     providerBaseUrl: null,
     providerType: null,
   };

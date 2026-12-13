@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { summarizeHarnessRunLog } from "../src/harness/run-metrics.js";
+import { summarizeHarnessRunLog } from "../src/harness/copilot/run-metrics.js";
 import { repoPath } from "./test-paths.js";
 
 describe("Copilot run metrics", () => {

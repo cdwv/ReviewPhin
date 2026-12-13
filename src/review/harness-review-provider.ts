@@ -81,7 +81,7 @@ export class HarnessReviewProvider implements ReviewProvider {
         interactionJobId: effectiveContext.logging?.interactionJobId ?? null,
         tenantId: effectiveContext.logging?.tenantId ?? runtime.tenant.id,
         runDirectory: effectiveContext.logging?.runDirectory,
-        pathSegments: ["copilot", "reviewer"],
+        pathSegments: ["reviewer"],
         sessionKind: "review",
         onMetrics: effectiveContext.logging?.onMetrics,
       },
@@ -94,13 +94,13 @@ export class HarnessReviewProvider implements ReviewProvider {
         looksLike: isReviewResultLike,
       },
     });
-    if (!response.response?.data.content) {
-      throw new Error("Copilot review session returned no content");
+    if (!response.response?.content) {
+      throw new Error("Harness review session returned no content");
     }
     if (!response.parsed) {
       throw new Error(
         response.parseError?.message ??
-          "Copilot review session returned invalid structured output",
+          "Harness review session returned invalid structured output",
       );
     }
 
@@ -189,7 +189,6 @@ export class HarnessReviewProvider implements ReviewProvider {
           interactionJobId: context.logging?.interactionJobId ?? null,
           tenantId: context.logging?.tenantId ?? runtime.tenant.id,
           runDirectory: context.logging?.runDirectory,
-          pathSegments: ["copilot"],
           sessionKind: "review",
           onMetrics: context.logging?.onMetrics,
         },

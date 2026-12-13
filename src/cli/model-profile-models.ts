@@ -1,9 +1,10 @@
-import type { AppConfig } from "../config.js";
 import {
-  discoverAvailableModels,
-  type AvailableModel,
-  type ModelCatalogClientFactory,
-} from "../review/model-catalog.js";
+  resolveProfileHarness,
+  ModelProfileConfigurationError,
+  type HarnessCatalog,
+} from "../harness/selection.js";
+import type { HarnessAdapter } from "../harness/adapter.js";
+import type { AvailableModel } from "../review/model-catalog.js";
 import type { ModelProfileRecord } from "../storage/contract/index.js";
 import type { ResolvedModelProfileUpsertInput } from "../storage/model-profile-upsert.js";
 import { CliError, type CliOutput, formatTable } from "./output.js";
@@ -17,13 +18,12 @@ export interface ModelValidationResult {
 
 interface ModelCatalogDependencies {
   readonly output: CliOutput;
-  readonly clientFactory?: ModelCatalogClientFactory | undefined;
+  readonly adapter: HarnessAdapter;
 }
 
 export async function listAvailableModels(
   profile: ModelProfileRecord | null,
   authToken: string | null,
-  config: AppConfig,
   dependencies: ModelCatalogDependencies,
 ): Promise<number> {
   if (profile?.providerBaseUrl) {
@@ -36,20 +36,19 @@ export async function listAvailableModels(
 
   let models: AvailableModel[];
   try {
-    models = await discoverAvailableModels(
-      catalogInput(config, authToken ?? profile?.authToken),
-      dependencies.clientFactory,
-    );
+    models = await dependencies.adapter.listModels({
+      authToken: authToken ?? profile?.authToken ?? null,
+    });
   } catch {
     throw new CliError(
       "model_catalog_unavailable",
-      "The GitHub Copilot model catalog could not be loaded with the selected credentials.",
+      `The ${dependencies.adapter.displayName} model catalog could not be loaded with the selected credentials.`,
       profile ? { profileName: profile.name } : undefined,
     );
   }
 
   dependencies.output.result(
-    { source: "github-copilot", models },
+    { source: dependencies.adapter.catalogSource, models },
     {
       pretty: formatAvailableModelsTable(models, dependencies.output),
       plain: models.map(formatAvailableModelPlain).join("\n"),
@@ -58,10 +57,45 @@ export async function listAvailableModels(
   return 0;
 }
 
+export async function checkModelProfiles(
+  profiles: readonly ModelProfileRecord[],
+  catalog: HarnessCatalog<HarnessAdapter>,
+  output: CliOutput,
+): Promise<number> {
+  const results = [];
+  for (const profile of profiles) {
+    const name = profile.name;
+    const effectiveHarness = profile.harness ?? catalog.defaultHarness;
+    try {
+      const adapter = resolveProfileHarness(profile, catalog);
+      const validation = await validateProfileModels(profile, false, {
+        adapter,
+        output,
+      });
+      results.push({ name, effectiveHarness, ok: true, validation });
+    } catch (error) {
+      if (
+        !(error instanceof CliError) &&
+        !(error instanceof ModelProfileConfigurationError)
+      ) {
+        throw error;
+      }
+      results.push({ name, effectiveHarness, ok: false, error: error.message });
+    }
+  }
+  const lines =
+    results
+      .map(
+        (row) => `${row.name} (${row.effectiveHarness}): ${row.error ?? "OK"}`,
+      )
+      .join("\n") || "No model profiles configured.";
+  output.result(results, { pretty: lines, plain: lines });
+  return results.every((row) => row.ok) ? 0 : 1;
+}
+
 export async function validateProfileModels(
   profile: ResolvedModelProfileUpsertInput,
   ignoreMissingModel: boolean,
-  config: AppConfig,
   dependencies: ModelCatalogDependencies,
 ): Promise<ModelValidationResult> {
   const checkedModels = [
@@ -92,10 +126,9 @@ export async function validateProfileModels(
 
   let availableModels: AvailableModel[];
   try {
-    availableModels = await discoverAvailableModels(
-      catalogInput(config, profile.authToken),
-      dependencies.clientFactory,
-    );
+    availableModels = await dependencies.adapter.listModels({
+      authToken: profile.authToken ?? null,
+    });
   } catch {
     return handleUnavailableModelValidation(
       profile.name,
@@ -154,14 +187,6 @@ function handleUnavailableModelValidation(
     status: "ignored_unavailable",
     checkedModels,
     missingModels: [],
-  };
-}
-
-function catalogInput(config: AppConfig, authToken: string | null | undefined) {
-  return {
-    authToken,
-    cliPath: config.copilotCliPath,
-    logLevel: config.copilotSdkLogLevel,
   };
 }
 

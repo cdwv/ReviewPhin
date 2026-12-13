@@ -53,13 +53,11 @@ describe("HarnessReviewProvider", () => {
   it("routes reviewer runs through the shared harness runtime", async () => {
     const run = vi.fn(async () => ({
       response: {
-        data: {
-          content: JSON.stringify({
-            overview: createCompleteOverview(),
-            findings: [],
-            priorDispositions: [],
-          }),
-        },
+        content: JSON.stringify({
+          overview: createCompleteOverview(),
+          findings: [],
+          priorDispositions: [],
+        }),
       },
       parsed: {
         overview: createCompleteOverview(),
@@ -120,7 +118,7 @@ describe("HarnessReviewProvider", () => {
 
   it("rejects incomplete current model responses", async () => {
     const run = vi.fn(async () => ({
-      response: { data: { content: "{}" } },
+      response: { content: "{}" },
       parsed: {
         overview: {
           summary: "Looks good",
@@ -150,13 +148,11 @@ describe("HarnessReviewProvider", () => {
   it("enables git_readonly only for Git-ready reviewer sessions", async () => {
     const run = vi.fn(async () => ({
       response: {
-        data: {
-          content: JSON.stringify({
-            overview: createCompleteOverview(),
-            findings: [],
-            priorDispositions: [],
-          }),
-        },
+        content: JSON.stringify({
+          overview: createCompleteOverview(),
+          findings: [],
+          priorDispositions: [],
+        }),
       },
       parsed: {
         overview: createCompleteOverview(),
@@ -258,13 +254,11 @@ describe("HarnessReviewProvider", () => {
   it("passes the review reasoning effort and never the text-generation effort", async () => {
     const run = vi.fn(async () => ({
       response: {
-        data: {
-          content: JSON.stringify({
-            overview: createCompleteOverview(),
-            findings: [],
-            priorDispositions: [],
-          }),
-        },
+        content: JSON.stringify({
+          overview: createCompleteOverview(),
+          findings: [],
+          priorDispositions: [],
+        }),
       },
       parsed: {
         overview: createCompleteOverview(),
@@ -300,13 +294,11 @@ describe("HarnessReviewProvider", () => {
   it("omits reasoningEffort from the review run spec when the review effort is null", async () => {
     const run = vi.fn(async () => ({
       response: {
-        data: {
-          content: JSON.stringify({
-            overview: createCompleteOverview(),
-            findings: [],
-            priorDispositions: [],
-          }),
-        },
+        content: JSON.stringify({
+          overview: createCompleteOverview(),
+          findings: [],
+          priorDispositions: [],
+        }),
       },
       parsed: {
         overview: createCompleteOverview(),
@@ -343,31 +335,29 @@ describe("HarnessReviewProvider", () => {
   it("synthesizes a reply handoff summary when the model returns it blank", async () => {
     const run = vi.fn(async () => ({
       response: {
-        data: {
-          content: JSON.stringify({
-            overview: createCompleteOverview(),
-            findings: [],
-            priorDispositions: [
+        content: JSON.stringify({
+          overview: createCompleteOverview(),
+          findings: [],
+          priorDispositions: [
+            {
+              discussionId: "thread_1",
+              action: "resolve",
+              resolution: "dismissed",
+            },
+          ],
+          replyHandoff: {
+            summary: "   ",
+            targets: [
               {
-                discussionId: "thread_1",
-                action: "resolve",
-                resolution: "dismissed",
+                kind: "discussion-reply",
+                commentId: 55,
+                discussionId: "disc_1",
+                guidance:
+                  "The concern is not applicable because the value is validated before this path runs.",
               },
             ],
-            replyHandoff: {
-              summary: "   ",
-              targets: [
-                {
-                  kind: "discussion-reply",
-                  commentId: 55,
-                  discussionId: "disc_1",
-                  guidance:
-                    "The concern is not applicable because the value is validated before this path runs.",
-                },
-              ],
-            },
-          }),
-        },
+          },
+        }),
       },
       parsed: {
         overview: createCompleteOverview(),
@@ -444,41 +434,39 @@ describe("HarnessReviewProvider", () => {
   it("falls back to the review overview when a blank handoff has no target guidance", async () => {
     const run = vi.fn(async () => ({
       response: {
-        data: {
-          content: JSON.stringify({
-            overview: {
-              summary: "The rerun found no remaining blocking issues.",
-              overallSeverity: "low",
-              overallAssessment:
+        content: JSON.stringify({
+          overview: {
+            summary: "The rerun found no remaining blocking issues.",
+            overallSeverity: "low",
+            overallAssessment:
+              "Everything needed for merge readiness is now addressed.",
+            mergeReadiness: {
+              status: "ready",
+              confidence: "high",
+              summary:
                 "Everything needed for merge readiness is now addressed.",
-              mergeReadiness: {
-                status: "ready",
-                confidence: "high",
-                summary:
-                  "Everything needed for merge readiness is now addressed.",
-              },
             },
-            findings: [],
-            priorDispositions: [
+          },
+          findings: [],
+          priorDispositions: [
+            {
+              discussionId: "thread_1",
+              action: "resolve",
+              resolution: "resolved",
+            },
+          ],
+          replyHandoff: {
+            summary: "   ",
+            targets: [
               {
-                discussionId: "thread_1",
-                action: "resolve",
-                resolution: "resolved",
+                kind: "discussion-reply",
+                commentId: 55,
+                discussionId: "disc_1",
+                guidance: "   ",
               },
             ],
-            replyHandoff: {
-              summary: "   ",
-              targets: [
-                {
-                  kind: "discussion-reply",
-                  commentId: 55,
-                  discussionId: "disc_1",
-                  guidance: "   ",
-                },
-              ],
-            },
-          }),
-        },
+          },
+        }),
       },
       parsed: {
         overview: {
@@ -556,13 +544,15 @@ function createLogger() {
 function createModelConfig(): HarnessModelConfig {
   return {
     modelProfileName: "default",
+    harness: "copilot",
+    harnessSource: "default",
     selectionSource: "default",
     reviewModel: "gpt-5.4",
     textGenerationModel: "gpt-5.4-mini",
     reviewReasoningEffort: null,
     textGenerationReasoningEffort: null,
     authToken: null,
-    provider: undefined,
+    wireApi: null,
     providerBaseUrl: null,
     providerType: null,
   };

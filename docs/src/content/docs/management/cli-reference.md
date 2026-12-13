@@ -250,11 +250,12 @@ List models available to the current GitHub Copilot identity, the credentials st
 
 ```bash
 reviewphin model-profile available-models
+reviewphin model-profile available-models --harness copilot
 reviewphin model-profile available-models --model-profile copilot-team-a
 reviewphin model-profile available-models --auth-token github_pat_xxxxxxxxxxxxxxxxxxxx
 ```
 
-`--model-profile` and `--auth-token` cannot be used together. A direct token is not stored or included in output.
+Use `--harness <id>` to override the server default for this lookup. A named profile supplies both the harness and credentials, so `--model-profile` cannot be combined with `--harness` or `--auth-token`. A direct token is not stored or included in output.
 
 Pretty output is a table with Model, Name, Reasoning, Default effort, and Vision columns. Plain output has one tab-separated row per model in that order. JSON has the following shape:
 
@@ -277,6 +278,7 @@ Models are sorted by ID. Catalog or authentication failures exit with code 1; JS
 
 | Flag                        | Required | Description                                                       |
 | --------------------------- | -------- | ----------------------------------------------------------------- |
+| `--harness`                 | No       | Choose the harness for this lookup. Only `copilot` is supported. |
 | `--model-profile`           | No       | Use credentials from this named native profile.                   |
 | `--auth-token`              | No       | Use this GitHub token for the catalog request without storing it. |
 | `--sqlite-database-path`    | No       | Override the SQLite path when `--model-profile` is used.          |
@@ -322,6 +324,8 @@ reviewphin model-profile add \
 | Flag                                       | Required | Description                                                                                                       |
 | ------------------------------------------ | -------- | ----------------------------------------------------------------------------------------------------------------- |
 | `--name`                                   | Yes      | Stable profile name. Used in `--model-profile` flags and `/reviewphin-profile` MR directives.                     |
+| `--harness`                                | No       | Pin the profile to a harness. Only `copilot` is supported. |
+| `--clear-harness`                          | No       | Follow `REVIEWPHIN_DEFAULT_HARNESS` instead of keeping a pin. |
 | `--base-url`                               | No       | BYOK provider base URL. Leave unset for native Copilot CLI profiles.                                              |
 | `--provider-type`                          | No       | `openai`, `azure`, or `anthropic`. Required when `--base-url` is set.                                             |
 | `--wire-api`                               | No       | `responses` or `completions`. Defaults to `responses` for BYOK profiles.                                          |
@@ -355,9 +359,22 @@ Successful JSON adds `modelValidation` with `status`, sorted `checkedModels`, an
 
 ---
 
+### `model-profile check`
+
+Check every profile or select one with `--name`. The command validates harness settings and checks explicit native model IDs using each profile's credentials. It leaves profile settings unchanged.
+
+```bash
+reviewphin model-profile check
+reviewphin model-profile check --name team --output json
+```
+
+The command exits nonzero for invalid settings, missing models, or unavailable catalogs, including custom providers. JSON returns an array with `name`, `effectiveHarness`, `ok`, and either `validation` or `error`. Use `--sqlite-database-path` or `--storage-provider-module` to select storage.
+
+---
+
 ### `model-profile list`
 
-Print all model profiles.
+Print all model profiles. The stored `harness` is `null` in JSON when the profile follows the server default. The `effectiveHarness` field shows which harness the profile will use.
 
 ```bash
 reviewphin model-profile list

@@ -12,6 +12,8 @@ import { batchRequest } from "./helpers/batch-request.js";
 
 const config: HarnessModelConfig = {
   modelProfileName: "test",
+  harness: "copilot",
+  harnessSource: "default",
   selectionSource: "tenant",
   reviewModel: "reviewer",
   textGenerationModel: "chatter",
@@ -20,7 +22,7 @@ const config: HarnessModelConfig = {
   routingModel: "cheap-router",
   routingReasoningEffort: "low",
   authToken: null,
-  provider: undefined,
+  wireApi: null,
   providerBaseUrl: null,
   providerType: null,
 };

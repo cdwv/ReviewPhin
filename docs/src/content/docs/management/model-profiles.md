@@ -5,7 +5,7 @@ description: Configure Copilot CLI, OpenAI-compatible endpoints, Azure OpenAI, a
 
 ReviewPhin selects models through named profiles stored in the database. When no profile is active, it uses the bundled GitHub Copilot CLI.
 
-A model profile changes how the Copilot CLI harness talks to a backend. Today ReviewPhin has one supported harness: the GitHub Copilot CLI wrapper. OpenAI-compatible, Azure OpenAI, and Anthropic profiles configure that harness with different provider settings; they do not switch to a different runtime.
+A harness runs the model session. GitHub Copilot CLI (`copilot`) is currently the only supported harness. It can use native Copilot access or a custom provider such as an OpenAI-compatible endpoint, Azure OpenAI, or Anthropic.
 
 Examples use `reviewphin` for readability — see [running the CLI](../#running-the-cli).
 
@@ -14,7 +14,22 @@ Examples use `reviewphin` for readability — see [running the CLI](../#running-
 1. `/reviewphin-profile <name>` in the code review description.
 2. The tenant profile set with `tenant set-profile`.
 3. The database default profile.
-4. Plain Copilot CLI fallback.
+4. The server default harness with its own model settings.
+
+## Choose a harness
+
+Review, reply, routing, and memory sessions all use the selected profile's harness. A new profile without a pin follows `REVIEWPHIN_DEFAULT_HARNESS`, which defaults to `copilot`. The upgrade pins all existing profiles to `copilot` so they keep their current behavior.
+
+```bash
+reviewphin model-profile add --name team --harness copilot
+reviewphin model-profile list
+reviewphin model-profile add --name team --clear-harness
+reviewphin model-profile check --name team
+```
+
+Omitting `--harness` on an update keeps the stored setting. Clearing it restores inheritance. The list shows both the stored and effective harness. If the selected harness cannot run a profile, ReviewPhin reports the error and never switches harnesses automatically.
+
+Startup checks profile fields without contacting model catalogs. Run `model-profile check` to validate all profiles and their explicit model names. Custom provider catalogs cannot currently be verified, so those checks return a nonzero exit code.
 
 ## Copilot CLI profile
 
@@ -204,7 +219,7 @@ If an explicit model is missing, or the catalog cannot be loaded, the command fa
 
 Custom providers do not share one reliable model-discovery endpoint or metadata format. ReviewPhin therefore cannot verify their model IDs. Use `--ignore-missing-model` when you have verified a custom provider separately and want to save it anyway, as shown in the examples above. The flag still attempts validation where discovery is supported and prints a warning explaining whether a model was missing or availability could not be verified.
 
-Validation happens only when `model-profile add` writes a profile. Selecting a stored profile with `model-profile set-default`, assigning it to a tenant, or starting a review does not query the catalog again. If availability changes later, the provider's existing session error and retry behavior applies.
+Model discovery runs during `model-profile add` and `model-profile check` for explicitly configured native models. Selecting a stored profile with `model-profile set-default`, assigning it to a tenant, or starting a review does not query the catalog again. If availability changes later, the provider's existing session error and retry behavior applies.
 
 ## Updating profiles
 

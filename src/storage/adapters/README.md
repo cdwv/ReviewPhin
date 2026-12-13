@@ -17,7 +17,7 @@ The app loads the module from `STORAGE_PROVIDER_MODULE` when set, otherwise it u
 ## Compatibility rules
 
 - Your adapter must report an exact storage contract revision match.
-- The current required revision is `storage-v007`.
+- The current required revision is `storage-v008`.
 - Adapters must expose `platformConnections`; every tenant requires
   `platformConnectionId`.
 - Connection names are globally unique. SQLite migration
@@ -49,6 +49,7 @@ The app loads the module from `STORAGE_PROVIDER_MODULE` when set, otherwise it u
   snapshot, and nullable `interactionRunId` on code-review snapshots; stop all
   v004 processes before migrating.
 - `storage-v007` (breaking) adds `interactionRequests`, `InteractionJobRecord.batchKind`, `InteractionRunRecord.repliesJson`, and routing profile fields. Implement `admitInteractionTrigger`, `setInteractionJobHeadForClaim`, and `saveInteractionRunRepliesForClaim`. Admission and claims must serialize. Deduplicate by tenant and provider event, retain every original request, and freeze membership before execution. The single-worker helper stages and recovers remote admissions using `admittedAt`; its queue protects only one running copy of ReviewPhin receiving comment webhooks and executing jobs. Backfill one closed request per existing job. SQLite migration 0013 is transactional; Flotiq v007 is additive and restartable. Saved `repliesJson` checkpoints include routing, phase completion, model output, and published reply markers; `resultJson` remains review output.
+- `storage-v008` (breaking) adds `ModelProfileRecord.harness: string | null`. Pin existing profiles to `copilot` once during migration. For later writes, store the harness ID as text, preserve it on omitted updates, and treat explicit `null` as following the server default. Never backfill cleared pins on restart.
 - `storage-v006` (breaking) stores one metrics record per harness session.
   Session identity is the interaction run, open-string harness name, and stable
   harness session key. `sessionType` and `usageUnit` remain open strings so

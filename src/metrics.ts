@@ -3,10 +3,9 @@ import { relative, resolve } from "node:path";
 
 import { glob } from "glob";
 
-import {
-  COPILOT_NANO_AI_UNIT,
-  summarizeHarnessSession,
-} from "./harness/run-metrics.js";
+import type { HarnessAdapter } from "./harness/adapter.js";
+import { COPILOT_NANO_AI_UNIT } from "./harness/copilot/run-metrics.js";
+import { summarizeHarnessSession } from "./harness/run-metrics.js";
 import type { HarnessRunLogRecord } from "./harness/run-log.js";
 import type {
   InteractionRunMetricsRecord,
@@ -196,7 +195,11 @@ export async function loadMetricsSessions(
 
 export async function collectMetrics(
   storage: StorageHelpers,
-  input: { runLogDirectory: string; dryRun: boolean },
+  input: {
+    runLogDirectory: string;
+    dryRun: boolean;
+    adapters: readonly HarnessAdapter[];
+  },
 ): Promise<MetricsCollectResult> {
   const runLogDirectory = resolve(input.runLogDirectory);
   const paths = (
@@ -238,7 +241,7 @@ export async function collectMetrics(
     }
     let envelope;
     try {
-      envelope = summarizeHarnessSession(record, {
+      envelope = summarizeHarnessSession(record, input.adapters, {
         includeLegacyPremiumRequestCost:
           interactionRun.providerBaseUrl === null &&
           interactionRun.providerType === null,

@@ -35,6 +35,7 @@ import type { HarnessChatterRunnerFactory } from "../review/harness-chatter.js";
 import { projectActiveReviewFindings } from "../review/active-findings.js";
 import { buildManualReviewPlan } from "../review/interaction-plan.js";
 import type { HarnessSessionMetricsEnvelope } from "../harness/types.js";
+import type { HarnessCatalog } from "../harness/selection.js";
 import {
   ModelProfileConfigurationError,
   resolveReviewProviderConfig,
@@ -80,6 +81,7 @@ interface ReviewRuntimeFactoryInput {
 
 interface ReviewWorkerOptions {
   debounceMs?: number | undefined;
+  harnessCatalog?: HarnessCatalog;
   interactionRouter: Pick<InteractionRouter, "route">;
   storage: StorageHelpers;
   tenantRegistry: TenantRegistry;
@@ -99,6 +101,7 @@ interface ReviewWorkerOptions {
 
 export class ReviewWorker {
   private readonly debounceMs: number;
+  private readonly harnessCatalog: HarnessCatalog | undefined;
   private readonly interactionRouter: Pick<InteractionRouter, "route">;
   private readonly storage: StorageHelpers;
   private readonly tenantRegistry: TenantRegistry;
@@ -118,6 +121,7 @@ export class ReviewWorker {
 
   public constructor(options: ReviewWorkerOptions) {
     this.debounceMs = options.debounceMs ?? 15000;
+    this.harnessCatalog = options.harnessCatalog;
     this.interactionRouter = options.interactionRouter;
     this.storage = options.storage;
     this.tenantRegistry = options.tenantRegistry;
@@ -426,6 +430,7 @@ export class ReviewWorker {
       }
 
       const resolvedProviderConfig = await resolveReviewProviderConfig({
+        catalog: this.harnessCatalog,
         storage: this.storage,
         tenant,
         codeReview: routingContext.summaryContext.codeReview,
@@ -507,6 +512,8 @@ export class ReviewWorker {
         codeReviewId: job.codeReviewId,
         modelProfileName: resolvedProviderConfig.modelProfileName,
         selectionSource: resolvedProviderConfig.selectionSource,
+        harness: resolvedProviderConfig.harness,
+        harnessSource: resolvedProviderConfig.harnessSource,
         reviewModel: resolvedProviderConfig.reviewModel,
         textGenerationModel: resolvedProviderConfig.textGenerationModel,
         providerBaseUrl: resolvedProviderConfig.providerBaseUrl,

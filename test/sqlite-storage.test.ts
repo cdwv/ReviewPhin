@@ -13,6 +13,60 @@ import type { CreateReviewFindingInput } from "../src/storage/contract/index.js"
 import { createGitLabTenantInput } from "./helpers/gitlab-tenant.js";
 import { openSqliteTestStorage } from "./helpers/storage.js";
 
+describe("model profile harness migration", () => {
+  it("pins legacy profiles exactly once and preserves explicit clears across restarts", async () => {
+    const path = join(
+      await mkdtemp(join(tmpdir(), "reviewphin-upgrade-")),
+      "test.sqlite",
+    );
+    const fresh = await openSqliteTestStorage(path);
+    const original = await fresh.upsertModelProfile({
+      name: "legacy",
+      authToken: "fixture",
+      reviewModel: "review",
+      routingModel: "route",
+      isDefault: true,
+    });
+    expect(original.harness).toBeNull();
+    await fresh.close();
+
+    const previous = new DatabaseSync(path);
+    previous.exec(
+      "ALTER TABLE model_profiles DROP COLUMN harness; DELETE FROM storage_migrations WHERE migration_id = 'sqlite:0014_v8_model_profile_harness'",
+    );
+    previous.close();
+    const upgraded = await openSqliteTestStorage(path);
+    expect(await upgraded.stores.modelProfiles.get("legacy")).toEqual({
+      ...original,
+      harness: "copilot",
+    });
+    expect(
+      (
+        await upgraded.upsertModelProfile({
+          name: "legacy",
+          textGenerationModel: "text",
+        })
+      ).harness,
+    ).toBe("copilot");
+    await upgraded.upsertModelProfile({ name: "legacy", harness: null });
+    await upgraded.upsertModelProfile({ name: "new" });
+    await upgraded.close();
+
+    const reopened = await openSqliteTestStorage(path);
+    expect(await reopened.stores.modelProfiles.get("legacy")).toMatchObject({
+      harness: null,
+      isDefault: true,
+      authToken: "fixture",
+      routingModel: "route",
+      textGenerationModel: "text",
+    });
+    expect(
+      (await reopened.stores.modelProfiles.get("new"))?.harness,
+    ).toBeNull();
+    await reopened.close();
+  });
+});
+
 describe("SqliteStorage review findings", () => {
   it("applies the baseline migration to an empty database", async () => {
     const databasePath = join(
@@ -129,6 +183,10 @@ describe("SqliteStorage review findings", () => {
       {
         adapter_name: "sqlite",
         migration_id: "sqlite:0013_v7_interaction_batches",
+      },
+      {
+        adapter_name: "sqlite",
+        migration_id: "sqlite:0014_v8_model_profile_harness",
       },
     ]);
     expect(columnNames.has("anchor_json")).toBe(true);
@@ -398,7 +456,7 @@ describe("SqliteStorage review findings", () => {
         "updated_at",
       ]),
     );
-    expect(migrations.count).toBe(13);
+    expect(migrations.count).toBe(14);
     await storage.close();
   });
 
@@ -740,6 +798,7 @@ describe("SqliteStorage review findings", () => {
       { migration_id: "sqlite:0011_v5_job_claims_and_reasoning_effort" },
       { migration_id: "sqlite:0012_v6_session_metrics" },
       { migration_id: "sqlite:0013_v7_interaction_batches" },
+      { migration_id: "sqlite:0014_v8_model_profile_harness" },
     ]);
     verifiedDb.close();
   });
@@ -930,6 +989,7 @@ describe("SqliteStorage review findings", () => {
       { migration_id: "sqlite:0011_v5_job_claims_and_reasoning_effort" },
       { migration_id: "sqlite:0012_v6_session_metrics" },
       { migration_id: "sqlite:0013_v7_interaction_batches" },
+      { migration_id: "sqlite:0014_v8_model_profile_harness" },
     ]);
   });
 

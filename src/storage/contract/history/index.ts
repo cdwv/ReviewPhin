@@ -127,6 +127,16 @@ export const STORAGE_CONTRACT_HISTORY = [
       "Nullable routing overrides preserve existing profiles and inherit chatter model and reasoning settings.",
     ],
   },
+  {
+    id: "storage-v008",
+    summary: "Model profiles can pin a harness or follow the server default.",
+    changeKind: "breaking",
+    affectedSurfaces: ["model-profiles"],
+    providerNotes: [
+      "Store a nullable harness ID. Pin all existing profiles to copilot during upgrade.",
+      "Omitted harness updates preserve the stored value. Explicit null clears the pin.",
+    ],
+  },
 ] as const satisfies readonly StorageContractRevisionMetadata[];
 
 export type StorageContractRevisionId =

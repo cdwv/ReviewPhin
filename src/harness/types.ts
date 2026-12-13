@@ -1,9 +1,3 @@
-import type {
-  AssistantMessageEvent,
-  MessageOptions,
-  ProviderConfig,
-  SessionEvent,
-} from "@github/copilot-sdk";
 import type { ZodIssue, ZodType } from "zod";
 import type { ProjectMemoryBackend } from "../memory/backend.js";
 import type { ModelReasoningEffort } from "../storage/contract/index.js";
@@ -15,12 +9,53 @@ export type HarnessProviderType = "openai" | "azure" | "anthropic" | null;
 export type HarnessToolId =
   "glob" | "rg" | "view" | "skill" | "git_readonly" | "add_memory_entry";
 export type HarnessSubagentId = "context-analyst" | "review-author";
-export type HarnessRunAttachment = NonNullable<
-  MessageOptions["attachments"]
->[number];
-export type HarnessRunAttachments = NonNullable<MessageOptions["attachments"]>;
+export type HarnessRunAttachment =
+  | {
+      type: "file";
+      path: string;
+      displayName?: string;
+    }
+  | {
+      type: "directory";
+      path: string;
+      displayName?: string;
+    }
+  | {
+      type: "selection";
+      filePath: string;
+      displayName: string;
+      selection?: {
+        start: {
+          line: number;
+          character: number;
+        };
+        end: {
+          line: number;
+          character: number;
+        };
+      };
+      text?: string;
+    }
+  | {
+      type: "blob";
+      data: string;
+      mimeType: string;
+      displayName?: string;
+    };
+export type HarnessRunAttachments = HarnessRunAttachment[];
+
+export interface HarnessAssistantMessage {
+  messageId: string;
+  requestId: string | null;
+  content: string;
+}
+
+// Only the originating adapter interprets the event payload.
+export type HarnessEvent = { type: string; [key: string]: unknown };
 
 export interface HarnessModelConfig {
+  harness: string;
+  harnessSource: "profile" | "default";
   modelProfileName: string | null;
   selectionSource: HarnessSelectionSource;
   reviewModel: string | null;
@@ -30,7 +65,7 @@ export interface HarnessModelConfig {
   routingModel?: string | null;
   routingReasoningEffort?: ModelReasoningEffort | null;
   authToken: string | null;
-  provider: ProviderConfig | undefined;
+  wireApi: "completions" | "responses" | null;
   providerBaseUrl: string | null;
   providerType: HarnessProviderType;
 }
@@ -127,8 +162,8 @@ export interface HarnessRunSpec<TParsed = unknown> {
 }
 
 export interface HarnessRunResult<TParsed = unknown> {
-  response: AssistantMessageEvent | undefined;
-  events: SessionEvent[];
+  response: HarnessAssistantMessage | undefined;
+  events: HarnessEvent[];
   parsed?: TParsed | undefined;
   parseError?: HarnessRunParseError | undefined;
 }

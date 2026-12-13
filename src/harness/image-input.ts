@@ -1,7 +1,5 @@
 import sharp, { type Sharp } from "sharp";
 
-import type { ModelInfo } from "@github/copilot-sdk";
-
 import type { HarnessRunAttachment, HarnessRunAttachments } from "./types.js";
 
 const IMAGE_FILE_EXTENSION_PATTERN =
@@ -10,7 +8,11 @@ const IMAGE_SIZE_TARGET_RATIO = 0.9;
 const MAX_IMAGE_PROCESSING_ATTEMPTS = 6;
 const MIN_IMAGE_DIMENSION = 64;
 
-type VisionLimits = NonNullable<ModelInfo["capabilities"]["limits"]["vision"]>;
+export interface VisionLimits {
+  supported_media_types: string[];
+  max_prompt_images: number;
+  max_prompt_image_size: number;
+}
 type BlobAttachment = Extract<HarnessRunAttachment, { type: "blob" }>;
 
 export interface PreparedImageAttachmentDetail {

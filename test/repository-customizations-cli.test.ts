@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import { expect, it } from "vitest";
+import { CopilotHarness } from "../src/harness/copilot/copilot-harness.js";
 import { HarnessSessionRuntime } from "../src/harness/session.js";
 import type { HarnessSubagentId } from "../src/harness/types.js";
 
@@ -202,6 +203,7 @@ it.skipIf(process.env.REVIEWPHIN_CLI_TESTS !== "1")(
       )) {
         requests = [];
         const runtime = new HarnessSessionRuntime({
+          adapters: [new CopilotHarness()],
           logger: pino({ level: "silent" }),
           runLogDir: join(root, "logs"),
           timeoutMs: 20_000,
@@ -211,19 +213,16 @@ it.skipIf(process.env.REVIEWPHIN_CLI_TESTS !== "1")(
           prompt: "Review the synthetic repository.",
           modelConfig: {
             modelProfileName: "probe",
+            harness: "copilot",
+            harnessSource: "default",
             selectionSource: "tenant",
             reviewModel: "probe-model",
             textGenerationModel: "probe-model",
             reviewReasoningEffort: null,
             textGenerationReasoningEffort: null,
-            authToken: null,
-            provider: {
-              type: "openai",
-              baseUrl: `http://127.0.0.1:${address.port}/v1`,
-              wireApi,
-              apiKey: "dummy",
-            },
-            providerBaseUrl: null,
+            authToken: "dummy",
+            wireApi,
+            providerBaseUrl: `http://127.0.0.1:${address.port}/v1`,
             providerType: "openai",
           },
           model: "probe-model",

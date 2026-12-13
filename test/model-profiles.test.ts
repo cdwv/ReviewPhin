@@ -2,8 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   extractCodeReviewModelProfileOverride,
+  warnInvalidModelProfiles,
   resolveReviewProviderConfig,
 } from "../src/review/model-profiles.js";
+import { defaultHarnessCatalog } from "../src/harness/selection.js";
+import { resolveModelProfileUpsertInput } from "../src/storage/model-profile-upsert.js";
 import type { ModelProfileRecord } from "../src/storage/contract/index.js";
 
 const tenant = {
@@ -36,6 +39,7 @@ function createProfile(
 ): ModelProfileRecord {
   return {
     name,
+    harness: null,
     providerBaseUrl: null,
     providerType: null,
     wireApi: null,
@@ -138,16 +142,11 @@ describe("model profile resolution", () => {
       providerBaseUrl: "https://llm.example.com/v1",
       providerType: "openai",
     });
-    expect(resolved.provider).toEqual({
-      baseUrl: "https://llm.example.com/v1",
-      type: "openai",
-      wireApi: "completions",
-      apiKey: "secret-token",
-    });
+    expect(resolved.wireApi).toBe("completions");
     expect(modelProfiles.find).not.toHaveBeenCalled();
   });
 
-  it("defaults custom provider profiles to responses when wireApi is omitted", async () => {
+  it("leaves an omitted wire API for the harness to default", async () => {
     const resolved = await resolveReviewProviderConfig({
       storage: {
         stores: {
@@ -169,11 +168,7 @@ describe("model profile resolution", () => {
       },
     });
 
-    expect(resolved.provider).toEqual({
-      baseUrl: "https://llm.example.com/v1",
-      type: "openai",
-      wireApi: "responses",
-    });
+    expect(resolved.wireApi).toBeNull();
   });
 
   it("falls back to default profiles, keeps native auth tokens, and errors on unknown overrides", async () => {
@@ -254,7 +249,7 @@ describe("model profile resolution", () => {
       modelProfileName: "native-token",
       selectionSource: "tenant",
       authToken: "github-token",
-      provider: undefined,
+      wireApi: null,
       providerBaseUrl: null,
     });
   });
@@ -335,5 +330,79 @@ describe("model profile resolution", () => {
     expect(resolved.selectionSource).toBe("fallback");
     expect(resolved.reviewReasoningEffort).toBeNull();
     expect(resolved.textGenerationReasoningEffort).toBeNull();
+  });
+});
+
+describe("effective harness", () => {
+  const limited = {
+    id: "limited",
+    capabilities: {
+      nativeSubagents: false,
+      providerBaseUrl: false,
+      providerTypes: [],
+      wireApis: [],
+    },
+    listModels: vi.fn(),
+  };
+  const catalog = {
+    defaultHarness: "limited",
+    adapters: [...defaultHarnessCatalog.adapters, limited],
+  };
+  const resolve = (profile: ModelProfileRecord | null) =>
+    resolveReviewProviderConfig({
+      catalog,
+      tenant: { ...tenant, modelProfileName: null },
+      codeReview: { description: "" },
+      storage: {
+        stores: {
+          modelProfiles: { get: async () => null, find: async () => profile },
+        },
+      },
+    });
+
+  it("uses the default for unpinned and missing profiles and honors pins", async () => {
+    for (const profile of [null, createProfile("floating")]) {
+      await expect(resolve(profile)).resolves.toMatchObject({
+        harness: "limited",
+        harnessSource: "default",
+      });
+    }
+    await expect(
+      resolve(createProfile("fixed", { harness: "copilot" })),
+    ).resolves.toMatchObject({ harness: "copilot", harnessSource: "profile" });
+  });
+
+  it("rejects incompatible settings on save and resolution and warns without catalog calls", async () => {
+    const profile = createProfile("custom", {
+      providerBaseUrl: "https://example.test",
+      providerType: "azure",
+      wireApi: "completions",
+    });
+    const problem = /custom.*limited.*base-url.*provider-type.*wire-api/;
+    expect(() =>
+      resolveModelProfileUpsertInput(profile, { name: profile.name }, catalog),
+    ).toThrow(problem);
+    await expect(resolve(profile)).rejects.toThrow(problem);
+    const warn = vi.fn();
+    const profiles = [
+      profile,
+      createProfile("other", { harness: "unknown" }),
+      createProfile("valid"),
+    ];
+    await warnInvalidModelProfiles(
+      { list: async () => profiles } as never,
+      catalog,
+      { warn } as never,
+    );
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(
+      { modelProfileName: "custom", harness: "limited" },
+      expect.stringMatching(problem),
+    );
+    expect(warn).toHaveBeenCalledWith(
+      { modelProfileName: "other", harness: "unknown" },
+      expect.stringContaining("unknown harness"),
+    );
+    expect(limited.listModels).not.toHaveBeenCalled();
   });
 });
