@@ -3,6 +3,48 @@
 Reviewphin uses [Happy Changelog](https://happy-changelog.github.io/happy-changelog-website/) for changelog automation. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
+## v1.13.0 - 2026-12-14
+### Added
+- Administrators can pin a model profile to Copilot or let it follow the
+server default.
+- Administrators can use `model-profile check` to validate saved
+settings and check native model availability.
+- Administrators can use `model-profile add --help --harness copilot` to
+see supported options and `metrics sessions --harness copilot` to filter
+reports.
+
+### Changed
+- The default harness timeout increases from 3 to 10 minutes per prompt,
+including tool calls. Explicit `REVIEWPHIN_HARNESS_TIMEOUT_MS` and
+legacy `COPILOT_TIMEOUT_MS` values still apply.
+- Existing model profiles stay pinned to Copilot after the automatic
+upgrade.
+- Administrators using custom storage adapters must update them to
+support `storage-v009` before upgrading.
+- New Copilot sessions report AI credits when available and keep token
+counts when credits are unavailable.
+- Administrators changing a profile’s harness or endpoint must replace
+or clear its saved token.
+
+### Deprecated
+- ReviewPhin has stopped recording premium requests for Copilot sessions
+and keeps historical totals available separately.
+
+### Fixed
+- Provider profile validation now rejects unescaped URL delimiters that
+could expose private query values in logs or errors.
+- The local review monitor redraws cleanly when resized, shows the
+current attempt on retries, and leaves one final result in scrollback.
+Harness timeout errors include the time limit.
+- Azure profiles can specify `api-version` in the endpoint URL, and
+profile output and new run metadata omit query strings.
+- A fallback routing attempt keeps its own log so the original attempt
+remains available.
+- Retried comment batches stop before publishing more replies if the
+selected harness has changed.
+- Reviewers can open older reports that refer to replies by their
+original GitLab note IDs.
+
 ## v1.12.3 - 2026-10-09
 ### Fixed
 - Change summaries count diff lines starting with `--` or `++` as
