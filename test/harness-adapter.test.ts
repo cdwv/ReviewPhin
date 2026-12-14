@@ -100,7 +100,12 @@ describe("shared harness sessions", () => {
       const result =
         phase === "cleanup"
           ? expect(run).resolves.toMatchObject({ parsed: { valid: true } })
-          : expect(run).rejects.toThrow(phase + " deadline exceeded");
+          : expect(run).rejects.toThrow(
+              phase +
+                " deadline exceeded (" +
+                (phase === "session" ? 1000 : 60000) +
+                " ms)",
+            );
       await started.promise;
       await vi.advanceTimersByTimeAsync(61000);
       await result;

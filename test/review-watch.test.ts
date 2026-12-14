@@ -344,6 +344,10 @@ describe("review job watcher", () => {
       },
     };
     let terminal = "";
+    const stdout = Object.assign(
+      createStringWriter((text) => (terminal += text)),
+      { rows: 40, columns: 110 },
+    );
     const summary = await watchReviewJob({
       storage: storage as never,
       jobId: "job_1",
@@ -352,10 +356,9 @@ describe("review job watcher", () => {
       pollIntervalMs: 1,
       outputMode: "pretty",
       output: new CliOutput("pretty", {
-        stdout: createStringWriter((text) => (terminal += text)),
+        stdout,
         stdoutIsTTY: true,
         color: true,
-        columns: 110,
         now: () => new Date("2026-07-12T09:00:00.000Z"),
       }),
       tenantKey: "https://gitlab.example.com::123",
@@ -364,14 +367,12 @@ describe("review job watcher", () => {
     });
 
     expect(summary.jobStatus).toBe("completed");
-    expect(terminal).toContain("\u001B[?25l");
-    expect(terminal).toContain("\u001B[?25h");
-    expect(terminal).toContain("\u001B[s");
-    expect(terminal).toContain("\u001B[u");
-    expect(terminal).toContain("\u001B[J");
-
-    const finalPaint = terminal.split("\u001B[J").at(-1) ?? terminal;
-    const dashboard = stripAnsi(finalPaint);
+    expect(terminal).toContain("\u001B[?1049h\u001B[?25l");
+    expect(terminal).toContain("\u001B[H\u001B[2J");
+    expect(stdout.listenerCount("resize")).toBe(0);
+    const [, finalPaint] = terminal.split("\u001B[?1049l\u001B[?25h");
+    const dashboard = stripAnsi(finalPaint!);
+    expect(dashboard.match(/REVIEW WATCH/g)).toHaveLength(1);
     expect(dashboard).toContain("REVIEW WATCH");
     expect(dashboard).toContain("IDENTITY");
     expect(dashboard).toContain("LATEST ACTIVITY");
@@ -394,6 +395,85 @@ describe("review job watcher", () => {
     expect(continuation?.indexOf("tail-7")).toBeGreaterThan(20);
     expect(dashboardLines[0]).toHaveLength(110);
     expect(dashboardLines.every((line) => line.length <= 110)).toBe(true);
+  });
+
+  it("redraws wrapped activity inside the resized viewport and restores the terminal on abort", async () => {
+    const root = await mkdtemp(join(tmpdir(), "review-resize-"));
+    await mkdir(join(root, "run_2"));
+    const messages = ["older", "newest"].map((message) =>
+      JSON.stringify({
+        timestamp: "2026-07-12T09:00:00.000Z",
+        level: "info",
+        message: message + " detail".repeat(60),
+      }),
+    );
+    await writeFile(
+      join(root, "run_2", "app.ndjson"),
+      messages.join("\n") + "\n",
+    );
+    const writes: string[] = [];
+    const stdout = Object.assign(
+      createStringWriter((text) => writes.push(text)),
+      { columns: 100, rows: 36 },
+    );
+    const controller = new AbortController();
+    const job = createJob({ status: "in_progress", claimToken: "claim_2" });
+    const storage = {
+      stores: {
+        interactionJobs: { get: async () => job },
+        interactionRuns: {
+          list: async () => [
+            createRun("run_2", "claim_2", "2026-07-12T09:00:00.000Z"),
+            createRun("run_1", "claim_1", "2026-07-12T08:00:00.000Z"),
+          ],
+        },
+      },
+    };
+    const watching = watchReviewJob({
+      storage: storage as never,
+      jobId: job.id,
+      created: true,
+      runLogRoot: root,
+      pollIntervalMs: 60000,
+      outputMode: "pretty",
+      output: new CliOutput("pretty", {
+        stdout,
+        stdoutIsTTY: true,
+        color: false,
+      }),
+      signal: controller.signal,
+    });
+    try {
+      await vi.waitFor(() => expect(writes.at(-1)).toContain("newest"));
+      for (const [columns, rows] of [
+        [48, 14],
+        [12, 3],
+        [86, 21],
+        [100, 36],
+      ] as const) {
+        Object.assign(stdout, { columns, rows });
+        const before = writes.length;
+        stdout.emit("resize");
+        expect(writes).toHaveLength(before + 1);
+        const frame = writes.at(-1)!;
+        expect(frame.startsWith("\u001B[H\u001B[2J")).toBe(true);
+        const lines = stripAnsi(frame).split("\r\n");
+        expect(lines.length).toBeLessThan(rows);
+        expect(lines.every((line) => line.length <= columns)).toBe(true);
+        expect(frame).toContain("Reviewing");
+        if (columns >= 20) {
+          expect(frame.match(/REVIEW WATCH/g)).toHaveLength(1);
+          expect(frame).toContain("attempt 2");
+          expect(frame).toContain("newest");
+          expect(frame.includes("older")).toBe(rows === 36);
+        }
+      }
+    } finally {
+      controller.abort();
+      await expect(watching).rejects.toBeInstanceOf(ReviewWatchAbortedError);
+    }
+    expect(stdout.listenerCount("resize")).toBe(0);
+    expect(writes.at(-1)).toBe("\u001B[?1049l\u001B[?25h");
   });
 
   it("fails on a missing referenced run and aborts polling without mutation", async () => {

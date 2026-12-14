@@ -10,7 +10,7 @@ export async function withHarnessTimeout<T>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      const error = new Error("Harness " + phase + " deadline exceeded");
+      const error = new Error(`Harness ${phase} deadline exceeded (${ms} ms)`);
       reject(error);
       controller.abort(error);
     }, ms);
