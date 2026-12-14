@@ -402,6 +402,24 @@ describe("effective harness", () => {
     ).resolves.toMatchObject({ harness: "copilot", harnessSource: "profile" });
   });
 
+  it("rejects unsafe saved endpoints without including query data in diagnostics", async () => {
+    const url = 'https://gateway.example/v1?route="private-value"';
+    for (const fields of [
+      { providerBaseUrl: url },
+      {
+        harnessConfigJson: JSON.stringify({
+          harness: "copilot",
+          options: { "base-url": url },
+        }),
+      },
+    ]) {
+      const profile = createProfile("saved", { harness: "copilot", ...fields });
+      await expect(resolve(profile)).rejects.toThrow(
+        /^Model profile "saved" cannot use harness "copilot": invalid harness options --base-url$/,
+      );
+    }
+  });
+
   it("rejects incompatible settings on save and resolution and warns without catalog calls", async () => {
     const profile = createProfile("custom", {
       providerBaseUrl: "https://example.test",

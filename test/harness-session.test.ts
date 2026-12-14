@@ -30,6 +30,10 @@ vi.mock("@github/copilot-sdk", () => ({
 
 import { CopilotClient } from "@github/copilot-sdk";
 import type { SessionEvent } from "@github/copilot-sdk";
+import {
+  providerUrlRedactor,
+  redactProviderError,
+} from "../src/harness/provider-url.js";
 import { CopilotHarness } from "../src/harness/copilot/copilot-harness.js";
 import {
   HarnessSessionRuntime,
@@ -423,13 +427,33 @@ describe("HarnessSessionRuntime", () => {
     });
   });
 
+  it("redacts verbatim legacy URLs even when the query contains raw delimiters", () => {
+    for (const route of [
+      '"private-value"',
+      "one private-value",
+      "<private-value>",
+    ]) {
+      const url = "https://llm.example.com/v1?route=" + route;
+      const redact = providerUrlRedactor(url);
+      expect(redact?.("Endpoint " + url + " failed")).toBe(
+        "Endpoint [redacted] failed",
+      );
+      expect(
+        redactProviderError(new Error("Cannot connect to " + url), redact),
+      ).toMatchObject({
+        message: "Cannot connect to [redacted]",
+      });
+    }
+  });
+
   it("passes the exact endpoint to Copilot and redacts SDK diagnostics and session events", async ({
     onTestFinished,
   }) => {
     const root = await mkdtemp(join(tmpdir(), "reviewphin-url-"));
     onTestFinished(() => rm(root, { recursive: true, force: true }));
     const base = "https://llm.example.com/v1";
-    const url = base + "?api-version=2025-01-01&route=private-value";
+    const url =
+      base + "?api-version=2025-01-01&route=%22private-value%20%3Ctest%3E%22";
     const logger = createLogger();
     const runtime = new HarnessSessionRuntime({
       adapters: [new CopilotHarness()],
@@ -460,7 +484,7 @@ describe("HarnessSessionRuntime", () => {
       data: {
         message: "Endpoint " + url,
         other: "https://other.example/?keep=yes",
-        request: base + "/responses?route=private-value",
+        request: base + "/responses?route=%22private-value%20%3Ctest%3E%22",
         path: "https://llm.example.com/team's/v1?route=private-value",
         query: base + "?route=team'private-value",
       },
@@ -473,6 +497,13 @@ describe("HarnessSessionRuntime", () => {
     expect(await log()).toContain("Endpoint " + base);
     expect(await log()).toContain("https://llm.example.com/team's/v1");
     expect(await log()).toContain("https://other.example/?keep=yes");
+    expect(await log()).not.toContain("private-value");
+    createSessionMock.mockRejectedValueOnce(
+      new Error("Cannot connect to " + url),
+    );
+    await expect(runtime.run(spec)).rejects.toThrow(
+      new Error("Cannot connect to " + base),
+    );
     expect(await log()).not.toContain("private-value");
     createSessionMock.mockRejectedValueOnce(
       new Error(

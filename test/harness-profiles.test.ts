@@ -158,7 +158,8 @@ it("round-trips custom provider queries while hiding them in profile output", as
   const { run, file, cleanup } = await setup();
   onTestFinished(cleanup);
   const base = "https://gateway.example/v1";
-  const url = base + "?api-version=2025-01-01&route=private%3Dvalue";
+  const url =
+    base + "?api-version=2025-01-01&route=%22private%20%3Cvalue%3E%22";
   const add = (...args: string[]) =>
     run(
       "add",
@@ -173,9 +174,15 @@ it("round-trips custom provider queries while hiding them in profile output", as
     "ftp://gateway.example/v1",
     "https://user:pass@gateway.example/v1",
     base + "#fragment",
+    base + '?route="private-value"',
+    base + "?route=one private-value",
+    base + "?route=<private-value>",
+    base + "/team space?route=private-value",
+    base + "?route=one\tprivate-value",
+    "https:gateway.example/v1?route=private-value",
   ]) {
     await expect(add("--base-url", invalid)).rejects.toThrow(
-      "invalid harness options --base-url",
+      /invalid harness options --base-url$/,
     );
   }
   const created = await add(

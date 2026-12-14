@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { providerUrlForDisplay } from "../provider-url.js";
+import { isValidProviderUrl, providerUrlForDisplay } from "../provider-url.js";
 import type { HarnessAdapter, HarnessRegistration } from "../adapter.js";
 import type { HarnessProfile } from "../profile.js";
 import { copilotCredits, summarizeHarnessRunLog } from "./run-metrics.js";
@@ -15,15 +15,7 @@ const environment = z.object({
 export const defaultWireApi = "responses";
 
 const schema = z.strictObject({
-  "base-url": z
-    .url({ protocol: /^https?$/ })
-    .refine((value) => {
-      const url = URL.parse(value);
-      if (!url) return false;
-      return !url.username && !url.password && !url.hash;
-    })
-    .optional()
-    .describe("url"),
+  "base-url": z.string().refine(isValidProviderUrl).optional().describe("url"),
   "provider-type": z
     .enum(["openai", "azure", "anthropic"])
     .optional()

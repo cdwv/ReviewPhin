@@ -86,6 +86,8 @@ The table includes the model ID, display name, supported reasoning efforts, defa
 
 ## Provider query parameters
 
+Use an absolute `http://` or `https://` URL without embedded credentials or a fragment. Percent-encode spaces (`%20`), double quotes (`%22`), and angle brackets (`%3C` and `%3E`) in paths and query values. ReviewPhin rejects unescaped delimiters in new and saved profiles.
+
 ReviewPhin stores the full `--base-url` in the profile. Use `--auth-token` for credentials. Profile output and new run metadata omit the query string. Changing even one query parameter requires replacing or clearing a saved token.
 
 For Azure, a URL such as `https://my-resource.openai.azure.com?api-version=2025-01-01` with `--provider-type azure` uses Copilot's API version option. Use the version supported by your deployment and keep `api-version` as the only parameter.
