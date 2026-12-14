@@ -13,8 +13,8 @@ describe("loadConfig", () => {
     );
   });
 
-  it("uses the shared harness timeout, falling back to the legacy Copilot setting", () => {
-    expect(loadConfig({}).harnessTimeoutMs).toBe(180000);
+  it("defaults to a 10-minute harness timeout and respects new and legacy overrides", () => {
+    expect(loadConfig({}).harnessTimeoutMs).toBe(600_000);
     expect(loadConfig({ COPILOT_TIMEOUT_MS: "5000" }).harnessTimeoutMs).toBe(
       5000,
     );

@@ -395,7 +395,7 @@ All variables are optional unless noted. For local Docker from source, put them 
 | `REVIEWPHIN_JOB_LEASE_MS`                            | `120000`                         | Claim lease; heartbeat renews at one third of it (minimum `1000`)                  |
 | `REVIEWPHIN_JOB_RUNNER_ENABLED`                      | `true`                           | Set `false` for HTTP-only replicas that never claim or execute jobs                |
 | `REVIEWPHIN_DEFAULT_HARNESS`                         | `copilot`                         | Harness for unpinned profiles and runs without a profile. Only `copilot` is supported. |
-| `REVIEWPHIN_HARNESS_TIMEOUT_MS`                      | `180000`                         | Model session timeout in milliseconds. Falls back to `COPILOT_TIMEOUT_MS` when unset. |
+| `REVIEWPHIN_HARNESS_TIMEOUT_MS`                      | `600000`                         | Default timeout per harness prompt in milliseconds (10 minutes), including tool calls. If unset, the runner uses `COPILOT_TIMEOUT_MS` when provided. |
 | `COPILOT_SDK_LOG_LEVEL`                              | _(none)_                         | SDK log verbosity: `none` \| `error` \| `warning` \| `info` \| `debug` \| `all`    |
 | `COPILOT_CLI_PATH`                                   | `/usr/local/bin/copilot` (image) | Path to the Copilot CLI binary                                                     |
 | `REVIEWPHIN_MEMORY_ENABLED`                          | `true`                           | Enable per-project memory                                                          |

@@ -60,7 +60,7 @@ const envSchema = z.object({
     .number()
     .int()
     .positive()
-    .default(180_000),
+    .default(600_000),
   REVIEWPHIN_MEMORY_ENABLED: z.enum(["true", "false"]).default("true"),
   REVIEWPHIN_MAX_PROMPT_MEMORY_CHARS: z.coerce
     .number()
