@@ -3,7 +3,7 @@ import { relative, resolve } from "node:path";
 
 import { glob } from "glob";
 
-import type { HarnessAdapter, HarnessUsageUnit } from "./harness/adapter.js";
+import type { HarnessDefinition, HarnessUsageUnit } from "./harness/adapter.js";
 import {
   summarizeHarnessSession,
   toStoredSessionMetrics,
@@ -203,7 +203,7 @@ export async function collectMetrics(
   input: {
     runLogDirectory: string;
     dryRun: boolean;
-    adapters: readonly HarnessAdapter[];
+    adapters: readonly HarnessDefinition[];
   },
 ): Promise<MetricsCollectResult> {
   const runLogDirectory = resolve(input.runLogDirectory);
@@ -230,6 +230,18 @@ export async function collectMetrics(
     try {
       record = JSON.parse(await readFile(path, "utf8")) as HarnessRunLogRecord;
     } catch {
+      result.invalid += 1;
+      continue;
+    }
+    // A JSON file can still be malformed. Keep invalid IDs out of storage queries.
+    if (
+      !record ||
+      typeof record !== "object" ||
+      Array.isArray(record) ||
+      (record.metadata?.interactionRunId != null &&
+        typeof record.metadata.interactionRunId !== "string") ||
+      (record.sessionId != null && typeof record.sessionId !== "string")
+    ) {
       result.invalid += 1;
       continue;
     }

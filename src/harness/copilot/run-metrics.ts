@@ -1,16 +1,21 @@
 import type { SessionEvent } from "@github/copilot-sdk";
 import type { AttemptModelUsage } from "../run-log.js";
 import type { HarnessMetricsInput } from "../run-metrics.js";
-import { copilotCredits } from "./definition.js";
 import type {
   HarnessEvent,
   HarnessRunMetricsSummary,
   HarnessUsageByModelMetric,
 } from "../types.js";
 
-function creditUsage(
-  data: { copilotUsage?: { totalNanoAiu: number } | undefined } | undefined,
-) {
+type UsageEvent = Extract<SessionEvent, { type: "assistant.usage" }>;
+
+export const copilotCredits = {
+  id: "github.copilot.nano-ai-unit",
+  displayUnit: "github.copilot.ai-credit",
+  unitsPerDisplayUnit: 1_000_000_000,
+} as const;
+
+function creditUsage(data: UsageEvent["data"] | undefined) {
   const amount = data?.copilotUsage?.totalNanoAiu;
   return typeof amount === "number" && Number.isFinite(amount)
     ? { usageUnit: copilotCredits.id, usageAmount: amount }
@@ -101,12 +106,7 @@ export function summarizeHarnessRunLog(
 }
 
 function summarizeUsage(
-  usages: Array<{
-    data?: {
-      model?: string | null;
-      copilotUsage?: { totalNanoAiu: number } | undefined;
-    };
-  }>,
+  usages: readonly UsageEvent[],
   fallbackModel: string | null | undefined,
 ): Pick<
   HarnessRunMetricsSummary,
@@ -147,10 +147,7 @@ function normalizeModel(model: string | null | undefined): string | null {
   return normalizedModel.length > 0 ? normalizedModel : null;
 }
 
-function sumUsageMetric(
-  usages: Array<{ data?: { [key in MetricKey]?: number | undefined } }>,
-  key: MetricKey,
-): number {
+function sumUsageMetric(usages: readonly UsageEvent[], key: MetricKey): number {
   return usages.reduce((total, usage) => {
     const value = usage.data?.[key];
     return total + (typeof value === "number" ? value : 0);

@@ -2,7 +2,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { it, expect, vi } from "vitest";
 import { z } from "zod";
-import { runCli } from "../src/cli.js";
+import { runCli, runCliEntry } from "../src/cli.js";
 import { createStringWriter } from "../src/cli/output.js";
 import { CopilotHarness } from "../src/harness/copilot/copilot-harness.js";
 import { validateProfileOptionNames } from "../src/cli/model-profile-options.js";
@@ -54,6 +54,36 @@ async function setup() {
     cleanup: () => rm(root, { recursive: true, force: true }),
   };
 }
+
+it("keeps error help scoped to a known harness and preserves unknown harness errors", async ({
+  onTestFinished,
+}) => {
+  const { catalog, cleanup } = await setup();
+  onTestFinished(cleanup);
+  for (const harness of ["fake", "missing"]) {
+    let stdout = "";
+    let stderr = "";
+    const result = await runCliEntry(
+      [
+        "model-profile",
+        "add",
+        "--harness",
+        harness,
+        ...(harness === "missing" ? ["--help"] : []),
+      ],
+      {
+        harnessDefinitions: catalog.adapters,
+        createHarnessCatalog: async () => catalog,
+        stdout: createStringWriter((text) => (stdout += text)),
+        stderr: createStringWriter((text) => (stderr += text)),
+      },
+    );
+    expect(result).toBe(1);
+    expect(stdout).toContain("--temperature");
+    if (harness === "fake") expect(stdout).not.toContain("--base-url");
+    else expect(stderr).toContain('unknown harness "missing"');
+  }
+});
 
 it("uses the selected schema for help, updates, typed storage, discovery and clears", async ({
   onTestFinished,
@@ -217,6 +247,10 @@ it("rejects ambiguous registrations and keeps deployment settings outside profil
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const native = new CopilotHarness();
   validateHarnesses([native, adapter]);
+  validateHarnesses([native, { ...adapter, metricsName: adapter.id }]);
+  expect(() =>
+    validateHarnesses([native, { ...adapter, id: native.metricsName }]),
+  ).toThrow("Ambiguous harness metrics filter");
   for (const field of [
     "id",
     "providerName",

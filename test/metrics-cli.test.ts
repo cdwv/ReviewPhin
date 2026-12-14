@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { collectMetrics, usagePresentation } from "../src/metrics.js";
-import { createHarnessCatalog } from "../src/harness/index.js";
-import { loadConfig } from "../src/config.js";
+import { registeredHarnesses } from "../src/harness/index.js";
 import { runCli } from "../src/cli.js";
+import { createStringWriter } from "../src/cli/output.js";
 import type {
   MetricsCollectResult,
   MetricsSessionsResult,
@@ -216,79 +216,59 @@ describe("metrics CLI", () => {
     await storage.close();
     const sessionPath = await writeSessionLog(runLogDir, run.id, 1_250_000_000);
 
-    const preview = captureStdout();
-    await runCli([
-      "metrics",
-      "collect",
-      "--sqlite-database-path",
-      databasePath,
-      "--run-log-dir",
-      runLogDir,
-      "--dry-run",
-      "--output",
-      "json",
-    ]);
-    expect(JSON.parse(preview.value()) as MetricsCollectResult).toMatchObject({
+    const createHarnessCatalog = vi.fn(async () => {
+      throw new Error("Offline replay must not start SDK clients");
+    });
+    async function collect(...flags: string[]) {
+      let stdout = "";
+      const exit = await runCli(
+        [
+          "metrics",
+          "collect",
+          "--sqlite-database-path",
+          databasePath,
+          "--run-log-dir",
+          runLogDir,
+          "--output",
+          "json",
+          ...flags,
+        ],
+        {
+          createHarnessCatalog,
+          stdout: createStringWriter((text) => (stdout += text)),
+        },
+      );
+      expect(exit).toBe(0);
+      return JSON.parse(stdout) as MetricsCollectResult;
+    }
+    expect(await collect("--dry-run")).toMatchObject({
       dryRun: true,
       imported: 1,
     });
-
-    vi.restoreAllMocks();
-    const first = captureStdout();
-    expect(
-      await runCli([
-        "metrics",
-        "collect",
-        "--sqlite-database-path",
-        databasePath,
-        "--run-log-dir",
-        runLogDir,
-        "--output",
-        "json",
-      ]),
-    ).toBe(0);
-    expect(JSON.parse(first.value()) as MetricsCollectResult).toMatchObject({
+    expect(await collect()).toMatchObject({
       imported: 1,
       updated: 0,
       unchanged: 0,
     });
-
-    vi.restoreAllMocks();
-    const second = captureStdout();
-    await runCli([
-      "metrics",
-      "collect",
-      "--sqlite-database-path",
-      databasePath,
-      "--run-log-dir",
-      runLogDir,
-      "--output",
-      "json",
-    ]);
-    expect(JSON.parse(second.value()) as MetricsCollectResult).toMatchObject({
+    expect(await collect()).toMatchObject({
       imported: 0,
       updated: 0,
       unchanged: 1,
     });
 
     await writeSessionLog(runLogDir, run.id, 2_000_000_000);
-    vi.restoreAllMocks();
-    const third = captureStdout();
-    await runCli([
-      "metrics",
-      "collect",
-      "--sqlite-database-path",
-      databasePath,
-      "--run-log-dir",
-      runLogDir,
-      "--output",
-      "json",
-    ]);
-    expect(JSON.parse(third.value()) as MetricsCollectResult).toMatchObject({
+    await writeFile(join(runLogDir, "session.json"), "null");
+    await writeFile(
+      join(runLogDir, run.id, "session.json"),
+      JSON.stringify({ metadata: { interactionRunId: {} } }),
+    );
+    expect(await collect()).toMatchObject({
       imported: 0,
       updated: 1,
       unchanged: 0,
+      invalid: 2,
     });
+    expect(createHarnessCatalog).not.toHaveBeenCalled();
     const verified = await openSqliteTestStorage(databasePath);
     expect(
       await verified.stores.interactionRunMetrics.find({
@@ -325,10 +305,9 @@ describe("metrics CLI", () => {
     const before = await find(existing.id);
     await writeCostSessionLog(workspace, existing.id, 9);
     await writeCostSessionLog(workspace, fresh.id, 9);
-    const { adapters } = await createHarnessCatalog(loadConfig({}));
     const collect = () =>
       collectMetrics(storage, {
-        adapters,
+        adapters: registeredHarnesses,
         runLogDirectory: workspace,
         dryRun: false,
       });

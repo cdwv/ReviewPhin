@@ -3,6 +3,7 @@ import { z } from "zod";
 import { providerUrlForDisplay } from "../provider-url.js";
 import type { HarnessAdapter, HarnessRegistration } from "../adapter.js";
 import type { HarnessProfile } from "../profile.js";
+import { copilotCredits, summarizeHarnessRunLog } from "./run-metrics.js";
 
 const environment = z.object({
   COPILOT_SDK_LOG_LEVEL: z
@@ -65,12 +66,6 @@ export const copilotProfile = {
       : {},
 } satisfies HarnessProfile;
 
-export const copilotCredits = {
-  id: "github.copilot.nano-ai-unit",
-  displayUnit: "github.copilot.ai-credit",
-  unitsPerDisplayUnit: 1_000_000_000,
-} as const;
-
 export const copilotDefinition = {
   id: "copilot",
   displayName: "Copilot",
@@ -79,6 +74,7 @@ export const copilotDefinition = {
   metricsName: "github.copilot-sdk",
   logDirectoryName: "copilot",
   acceptsUnmarkedLogs: true,
+  summarizeMetrics: summarizeHarnessRunLog,
   usageUnits: [
     copilotCredits,
     {

@@ -1,5 +1,5 @@
 import type { UpsertInteractionRunMetricsInput } from "../storage/contract/index.js";
-import type { HarnessAdapter } from "./adapter.js";
+import type { HarnessDefinition } from "./adapter.js";
 import type { HarnessRunLogRecord } from "./run-log.js";
 import type { HarnessSessionMetricsEnvelope } from "./types.js";
 
@@ -12,7 +12,7 @@ export type HarnessMetricsInput = Pick<
 
 export function summarizeHarnessSession(
   record: HarnessRunLogRecord,
-  adapters: readonly HarnessAdapter[],
+  adapters: readonly HarnessDefinition[],
 ): HarnessSessionMetricsEnvelope | null {
   if (!record.sessionId) return null;
   const adapter = adapters.find((candidate) =>
@@ -25,7 +25,7 @@ export function summarizeHarnessSession(
 }
 
 export function summarizeSessionMetrics(
-  adapter: HarnessAdapter,
+  adapter: HarnessDefinition,
   harnessSessionKey: string,
   record: HarnessMetricsInput,
 ): HarnessSessionMetricsEnvelope {

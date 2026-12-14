@@ -32,6 +32,7 @@ export async function setupHarness() {
     catalogSource: "test",
     logDirectoryName: "fixture",
     metricsName: "test.fixture",
+    acceptsUnmarkedLogs: false,
     profile: {
       schema: z.strictObject({
         region: z.string().optional(),

@@ -668,27 +668,28 @@ export async function runCli(
   argv: string[] = process.argv.slice(2),
   dependencies: CliDependencies = {},
 ): Promise<number> {
-  const parsed = parseCliArgs(argv);
+  return runParsedCli(parseCliArgs(argv), dependencies);
+}
+
+function runParsedCli(parsed: ParsedCliArgs, dependencies: CliDependencies) {
   const cliOutput = new CliOutput(
     resolveOutputMode(parsed.options),
     dependencies,
   );
   return cliOutputStorage.run(cliOutput, () =>
-    runCliCommand(argv, dependencies),
+    runCliCommand(parsed, dependencies),
   );
 }
 
 async function runCliCommand(
-  argv: string[],
+  { positionals, options }: ParsedCliArgs,
   dependencies: CliDependencies,
 ): Promise<number> {
   loadLocalEnvFile();
   const config = loadConfig();
-  const { positionals, options } = parseCliArgs(argv);
   const [resource, action, subAction] = positionals;
-  validateProfileOptionNames(
-    dependencies.harnessDefinitions ?? registeredHarnesses,
-  );
+  const definitions = dependencies.harnessDefinitions ?? registeredHarnesses;
+  validateProfileOptionNames(definitions);
   const logger = createLogger(
     output().mode === "json" || (resource === "mr" && action === "review")
       ? "silent"
@@ -700,7 +701,7 @@ async function runCliCommand(
     printHelp(
       positionals,
       true,
-      dependencies.harnessDefinitions,
+      definitions,
       resource === "model-profile" ? options.harness : undefined,
     );
     return 0;
@@ -1312,11 +1313,7 @@ async function runCliCommand(
         ],
       });
       const result = profiles.map((profile) =>
-        summarizeModelProfile(
-          profile,
-          config.defaultHarness,
-          dependencies.harnessDefinitions,
-        ),
+        summarizeModelProfile(profile, config.defaultHarness, definitions),
       );
       output().result(result, {
         pretty:
@@ -1359,7 +1356,7 @@ async function runCliCommand(
         ...summarizeModelProfile(
           removedProfile,
           config.defaultHarness,
-          dependencies.harnessDefinitions,
+          definitions,
         ),
       };
       output().result(result, {
@@ -1393,7 +1390,7 @@ async function runCliCommand(
       const result = summarizeModelProfile(
         updatedProfile,
         config.defaultHarness,
-        dependencies.harnessDefinitions,
+        definitions,
       );
       output().result(result, {
         pretty: formatModelProfileSummary(
@@ -1506,9 +1503,8 @@ async function runCliCommand(
       )
         throw new Error("--harness requires an ID");
       const harness =
-        (dependencies.harnessDefinitions ?? registeredHarnesses).find(
-          (entry) => entry.id === selected,
-        )?.metricsName ?? selected;
+        definitions.find((entry) => entry.id === selected)?.metricsName ??
+        selected;
       const result = await loadMetricsSessions(storage, {
         ...(harness ? { harness } : {}),
         connection:
@@ -1524,13 +1520,13 @@ async function runCliCommand(
                 result,
                 true,
                 allSessions,
-                dependencies.harnessDefinitions,
+                definitions,
               ),
         plain: formatMetricsSessionsResult(
           result,
           false,
           allSessions,
-          dependencies.harnessDefinitions,
+          definitions,
         ),
       });
       return 0;
@@ -1538,14 +1534,13 @@ async function runCliCommand(
   }
 
   if (resource === "metrics" && action === "collect") {
-    const catalog = await loadCatalog(config);
     return withStorage(options, config, async (storage) => {
       const runLogDirectory =
         typeof options["run-log-dir"] === "string"
           ? resolve(options["run-log-dir"])
           : config.runLogDir;
       const result = await collectMetrics(storage, {
-        adapters: catalog.adapters,
+        adapters: definitions,
         runLogDirectory,
         dryRun: options["dry-run"] === true,
       });
@@ -1561,7 +1556,7 @@ async function runCliCommand(
       `Unsupported command: ${positionals.join(" ") || "(none)"}. Use --help to list commands.`,
     );
   }
-  printHelp(positionals);
+  printHelp(positionals, true, definitions);
   return 1;
 }
 
@@ -1572,32 +1567,14 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
   ) as Record<string, string | boolean>;
 
   for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index];
-    if (token === "-r" || token?.startsWith("-r=")) {
-      const inlineValue = token === "-r" ? undefined : token.slice(3);
-      if (inlineValue !== undefined) {
-        options.report = inlineValue;
-        continue;
-      }
-      const nextToken = argv[index + 1];
-      if (
-        nextToken &&
-        !nextToken.startsWith("--") &&
-        !isRecognizedShortOption(nextToken)
-      ) {
-        options.report = nextToken;
-        index += 1;
-      } else {
-        options.report = true;
-      }
-      continue;
-    }
-    if (!token?.startsWith("--")) {
-      positionals.push(token ?? "");
+    const token = argv[index]!;
+    const shortReport = isReportAlias(token);
+    if (!token.startsWith("--") && !shortReport) {
+      positionals.push(token);
       continue;
     }
 
-    const option = token.slice(2);
+    const option = shortReport ? "report" + token.slice(2) : token.slice(2);
     const equals = option.indexOf("=");
     const key = equals < 0 ? option : option.slice(0, equals);
     const inlineValue = equals < 0 ? undefined : option.slice(equals + 1);
@@ -1611,11 +1588,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     }
 
     const nextToken = argv[index + 1];
-    if (
-      nextToken &&
-      !nextToken.startsWith("--") &&
-      !isRecognizedShortOption(nextToken)
-    ) {
+    if (nextToken && !nextToken.startsWith("--") && !isReportAlias(nextToken)) {
       options[key] = nextToken;
       index += 1;
       continue;
@@ -1627,7 +1600,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
   return { positionals, options };
 }
 
-function isRecognizedShortOption(token: string): boolean {
+function isReportAlias(token: string): boolean {
   return token === "-r" || token.startsWith("-r=");
 }
 
@@ -4136,39 +4109,36 @@ export async function runCliEntry(
   argv: string[] = process.argv.slice(2),
   dependencies: CliDependencies = {},
 ): Promise<number> {
-  try {
-    const exitCode = await runCli(argv, dependencies);
-    if (
-      exitCode !== 0 &&
-      resolveOutputMode(parseCliArgs(argv).options) !== "json" &&
-      !isMergeRequestReviewInvocation(argv)
-    ) {
-      const { positionals } = parseCliArgs(argv);
-      cliOutputStorage.run(
-        new CliOutput(
-          resolveOutputMode(parseCliArgs(argv).options),
-          dependencies,
-        ),
-        () => printHelp(positionals, false),
-      );
-    }
-    return exitCode;
-  } catch (error: unknown) {
-    const parsed = parseCliArgs(argv);
-    const mode = resolveErrorOutputMode(parsed.options);
-    const errorOutput = new CliOutput(mode, dependencies);
-    if (mode !== "json" && !isMergeRequestReviewInvocation(argv)) {
-      cliOutputStorage.run(errorOutput, () => {
-        printHelp(parsed.positionals, false);
-      });
-    }
-    errorOutput.error(error);
-    return 1;
+  const parsed = parseCliArgs(argv);
+  const { positionals, options } = parsed;
+  const [resource, action] = positionals;
+  function showFailureHelp(cliOutput: CliOutput) {
+    if (cliOutput.mode === "json" || (resource === "mr" && action === "review"))
+      return;
+    const definitions = dependencies.harnessDefinitions ?? registeredHarnesses;
+    // Unknown harnesses still need usable help alongside the original error.
+    const selected =
+      resource === "model-profile"
+        ? definitions.find((entry) => entry.id === options.harness)?.id
+        : undefined;
+    cliOutputStorage.run(cliOutput, () =>
+      printHelp(positionals, false, definitions, selected),
+    );
   }
 
-  function isMergeRequestReviewInvocation(argv: string[]): boolean {
-    const { positionals } = parseCliArgs(argv);
-    return positionals[0] === "mr" && positionals[1] === "review";
+  try {
+    const exitCode = await runParsedCli(parsed, dependencies);
+    if (exitCode !== 0)
+      showFailureHelp(new CliOutput(resolveOutputMode(options), dependencies));
+    return exitCode;
+  } catch (error: unknown) {
+    const errorOutput = new CliOutput(
+      resolveErrorOutputMode(options),
+      dependencies,
+    );
+    showFailureHelp(errorOutput);
+    errorOutput.error(error);
+    return 1;
   }
 }
 

@@ -36,7 +36,9 @@ export interface HarnessUsageUnit {
 export interface HarnessDefinition {
   readonly providerName: string;
   readonly usageUnits: readonly HarnessUsageUnit[];
-  readonly acceptsUnmarkedLogs?: boolean;
+  readonly acceptsUnmarkedLogs: boolean;
+  /** Shared by live runs and offline replay. Must work without loading the SDK. */
+  summarizeMetrics(record: HarnessMetricsInput): HarnessRunMetricsSummary;
   readonly id: string;
   readonly displayName: string;
   readonly catalogSource: string;
@@ -62,7 +64,6 @@ export interface HarnessAdapter extends HarnessDefinition {
     authToken: string | null;
   }): Promise<AvailableModel[]>;
   openSession(input: HarnessSessionInput): Promise<HarnessSession>;
-  summarizeMetrics(record: HarnessMetricsInput): HarnessRunMetricsSummary;
   summarizeEvidence?(events: readonly HarnessEvent[]): HarnessEvidence;
   summarizeAttemptUsage?(events: HarnessEvent[]): AttemptModelUsage[];
 }

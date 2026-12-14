@@ -18,10 +18,7 @@ import {
   type DiscoverAvailableModelsInput,
   type ModelCatalogClientFactory,
 } from "./model-catalog.js";
-import {
-  summarizeAttemptUsage,
-  summarizeHarnessRunLog,
-} from "./run-metrics.js";
+import { summarizeAttemptUsage } from "./run-metrics.js";
 
 export class CopilotHarness implements HarnessAdapter {
   readonly id = copilotDefinition.id;
@@ -35,7 +32,7 @@ export class CopilotHarness implements HarnessAdapter {
   readonly profile = copilotDefinition.profile;
   readonly capabilities = copilotDefinition.capabilities;
 
-  readonly summarizeMetrics = summarizeHarnessRunLog;
+  readonly summarizeMetrics = copilotDefinition.summarizeMetrics;
   readonly summarizeAttemptUsage = summarizeAttemptUsage;
 
   constructor(
