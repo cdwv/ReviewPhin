@@ -1,5 +1,7 @@
 import { InteractionRouter } from "./review/interaction-router.js";
 import { loadConfig } from "./config.js";
+import { warnInvalidModelProfiles } from "./review/model-profiles.js";
+import { createHarnessCatalog } from "./harness/index.js";
 import { HarnessSessionRuntime } from "./harness/session.js";
 import { StorageBackedJobRunner } from "./jobs/storage-backed-job-runner.js";
 import { ReviewWorker } from "./jobs/review-worker.js";
@@ -34,13 +36,18 @@ async function main(): Promise<void> {
     storage,
   });
 
+  const harnessCatalog = await createHarnessCatalog(config);
+  await warnInvalidModelProfiles(
+    storage.stores.modelProfiles,
+    harnessCatalog,
+    logger,
+  );
   const harnessRuntime = new HarnessSessionRuntime({
     logger,
     runLogDir: config.runLogDir,
-    timeoutMs: config.copilotTimeoutMs,
+    timeoutMs: config.harnessTimeoutMs,
     maxPromptMemoryChars: config.maxPromptMemoryChars,
-    sdkLogLevel: config.copilotSdkLogLevel,
-    cliPath: config.copilotCliPath,
+    adapters: harnessCatalog.adapters,
   });
 
   const reviewProviderFactory = new HarnessReviewProviderFactory({
@@ -58,6 +65,7 @@ async function main(): Promise<void> {
   });
 
   const reviewWorker = new ReviewWorker({
+    harnessCatalog,
     interactionRouter: new InteractionRouter(harnessRuntime),
     debounceMs: config.jobDebounceMs,
     storage,

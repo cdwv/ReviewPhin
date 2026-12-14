@@ -4,7 +4,10 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { collectMetrics, usagePresentation } from "../src/metrics.js";
+import { registeredHarnesses } from "../src/harness/index.js";
 import { runCli } from "../src/cli.js";
+import { createStringWriter } from "../src/cli/output.js";
 import type {
   MetricsCollectResult,
   MetricsSessionsResult,
@@ -19,6 +22,24 @@ describe("metrics CLI", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
+  });
+
+  it("uses the harness display scale and keeps unknown units unscaled", () => {
+    const units = [
+      {
+        id: "fixture.milli",
+        displayUnit: "fixture.credit",
+        unitsPerDisplayUnit: 1000,
+      },
+    ];
+    const presentation = usagePresentation("fixture.milli", units);
+    expect(presentation.label).toBe("fixture.credit");
+    expect(presentation.format(5250)).toBe("5.25");
+    expect(presentation.format(0)).toBe("0");
+    expect(presentation.format(null)).toBe("~");
+    const unknown = usagePresentation("unregistered", []);
+    expect(unknown.label).toBe("unregistered");
+    expect(unknown.format(5250)).toBe("5250");
   });
 
   it("reports stored sessions by open usage unit and distinct review", async () => {
@@ -129,7 +150,9 @@ describe("metrics CLI", () => {
         unicode: true,
       },
     );
-    expect(chart.value()).toContain("monthly by model");
+    expect(chart.value()).toContain(
+      "github.copilot.ai-credit monthly by model",
+    );
     expect(chart.value()).toContain("█ gpt-5.4");
     expect(chart.value()).toContain("usage by tenant");
     expect(chart.value()).toContain("usage by connection");
@@ -193,79 +216,59 @@ describe("metrics CLI", () => {
     await storage.close();
     const sessionPath = await writeSessionLog(runLogDir, run.id, 1_250_000_000);
 
-    const preview = captureStdout();
-    await runCli([
-      "metrics",
-      "collect",
-      "--sqlite-database-path",
-      databasePath,
-      "--run-log-dir",
-      runLogDir,
-      "--dry-run",
-      "--output",
-      "json",
-    ]);
-    expect(JSON.parse(preview.value()) as MetricsCollectResult).toMatchObject({
+    const createHarnessCatalog = vi.fn(async () => {
+      throw new Error("Offline replay must not start SDK clients");
+    });
+    async function collect(...flags: string[]) {
+      let stdout = "";
+      const exit = await runCli(
+        [
+          "metrics",
+          "collect",
+          "--sqlite-database-path",
+          databasePath,
+          "--run-log-dir",
+          runLogDir,
+          "--output",
+          "json",
+          ...flags,
+        ],
+        {
+          createHarnessCatalog,
+          stdout: createStringWriter((text) => (stdout += text)),
+        },
+      );
+      expect(exit).toBe(0);
+      return JSON.parse(stdout) as MetricsCollectResult;
+    }
+    expect(await collect("--dry-run")).toMatchObject({
       dryRun: true,
       imported: 1,
     });
-
-    vi.restoreAllMocks();
-    const first = captureStdout();
-    expect(
-      await runCli([
-        "metrics",
-        "collect",
-        "--sqlite-database-path",
-        databasePath,
-        "--run-log-dir",
-        runLogDir,
-        "--output",
-        "json",
-      ]),
-    ).toBe(0);
-    expect(JSON.parse(first.value()) as MetricsCollectResult).toMatchObject({
+    expect(await collect()).toMatchObject({
       imported: 1,
       updated: 0,
       unchanged: 0,
     });
-
-    vi.restoreAllMocks();
-    const second = captureStdout();
-    await runCli([
-      "metrics",
-      "collect",
-      "--sqlite-database-path",
-      databasePath,
-      "--run-log-dir",
-      runLogDir,
-      "--output",
-      "json",
-    ]);
-    expect(JSON.parse(second.value()) as MetricsCollectResult).toMatchObject({
+    expect(await collect()).toMatchObject({
       imported: 0,
       updated: 0,
       unchanged: 1,
     });
 
     await writeSessionLog(runLogDir, run.id, 2_000_000_000);
-    vi.restoreAllMocks();
-    const third = captureStdout();
-    await runCli([
-      "metrics",
-      "collect",
-      "--sqlite-database-path",
-      databasePath,
-      "--run-log-dir",
-      runLogDir,
-      "--output",
-      "json",
-    ]);
-    expect(JSON.parse(third.value()) as MetricsCollectResult).toMatchObject({
+    await writeFile(join(runLogDir, "session.json"), "null");
+    await writeFile(
+      join(runLogDir, run.id, "session.json"),
+      JSON.stringify({ metadata: { interactionRunId: {} } }),
+    );
+    expect(await collect()).toMatchObject({
       imported: 0,
       updated: 1,
       unchanged: 0,
+      invalid: 2,
     });
+    expect(createHarnessCatalog).not.toHaveBeenCalled();
     const verified = await openSqliteTestStorage(databasePath);
     expect(
       await verified.stores.interactionRunMetrics.find({
@@ -277,6 +280,53 @@ describe("metrics CLI", () => {
     });
     await verified.close();
     await expect(access(sessionPath)).resolves.toBeUndefined();
+  });
+
+  it("preserves historical premium requests and never imports new ones", async ({
+    onTestFinished,
+  }) => {
+    const workspace = await mkdtemp(join(tmpdir(), "reviewphin-premium-"));
+    const storage = await openSqliteTestStorage(join(workspace, "db.sqlite"));
+    onTestFinished(() => storage.close());
+    const existing = await createRun(storage, "2026-06-15T12:00:00.000Z");
+    const fresh = await createRun(storage, "2026-06-16T12:00:00.000Z");
+    await addMetrics(
+      storage,
+      existing.id,
+      "collected-byok-session",
+      "review",
+      4,
+      "github.copilot.premium-request",
+    );
+    const find = (id: string) =>
+      storage.stores.interactionRunMetrics.find({
+        interactionRunId: { eq: id },
+      });
+    const before = await find(existing.id);
+    await writeCostSessionLog(workspace, existing.id, 9);
+    await writeCostSessionLog(workspace, fresh.id, 9);
+    const collect = () =>
+      collectMetrics(storage, {
+        adapters: registeredHarnesses,
+        runLogDirectory: workspace,
+        dryRun: false,
+      });
+    expect(await collect()).toMatchObject({
+      unchanged: 1,
+      imported: 1,
+      updated: 0,
+    });
+    expect(await find(existing.id)).toEqual(before);
+    expect(await find(fresh.id)).toMatchObject({
+      usageUnit: null,
+      usageAmount: null,
+      usageByModelJson: "[]",
+    });
+    expect(await collect()).toMatchObject({
+      unchanged: 2,
+      imported: 0,
+      updated: 0,
+    });
   });
 
   it("collects BYOK zero cost as unavailable usage", async () => {
@@ -385,6 +435,15 @@ describe("metrics CLI", () => {
       null,
       null,
     );
+    await addMetrics(
+      storage,
+      run.id,
+      "other-session",
+      "custom",
+      null,
+      null,
+      "test.fixture",
+    );
     await storage.close();
 
     const stdout = captureStdout();
@@ -402,12 +461,53 @@ describe("metrics CLI", () => {
       "example.custom-harness.credit",
       "github.copilot.nano-ai-unit",
       null,
+      null,
+    ]);
+    expect(result.units.slice(-2).map((group) => group.harness)).toEqual([
+      "github.copilot-sdk",
+      "test.fixture",
     ]);
     expect(result.units.map((group) => group.runs[0]?.usageAmount)).toEqual([
       7,
       1_000_000_000,
       null,
+      null,
     ]);
+  });
+
+  it("filters stored sessions by harness ID and historical metrics name", async () => {
+    const workspace = await mkdtemp(join(tmpdir(), "reviewphin-filter-"));
+    const databasePath = join(workspace, "metrics.sqlite");
+    const storage = await openSqliteTestStorage(databasePath);
+    const run = await createRun(storage, "2026-06-15T12:00:00.000Z");
+    await addMetrics(storage, run.id, "a", "review", null, null);
+    await addMetrics(
+      storage,
+      run.id,
+      "b",
+      "review",
+      null,
+      null,
+      "test.fixture",
+    );
+    await storage.close();
+    for (const [id, expected] of [
+      ["copilot", "github.copilot-sdk"],
+      ["test.fixture", "test.fixture"],
+    ] as const) {
+      const stdout = captureStdout();
+      await runCli([
+        "metrics",
+        "sessions",
+        "--harness",
+        id,
+        "--sqlite-database-path",
+        databasePath,
+        "--json",
+      ]);
+      const result = JSON.parse(stdout.value()) as MetricsSessionsResult;
+      expect(result.units.map((group) => group.harness)).toEqual([expected]);
+    }
   });
 
   it("does not load platform modules for metrics-only commands", async () => {
@@ -470,10 +570,11 @@ async function addMetrics(
   sessionType: string,
   usageAmount: number | null,
   usageUnit: string | null = "github.copilot.nano-ai-unit",
+  harness = "github.copilot-sdk",
 ): Promise<void> {
   await storage.upsertInteractionRunMetrics({
     interactionRunId,
-    harness: "github.copilot-sdk",
+    harness,
     harnessSessionKey,
     sessionType,
     triggerKind: "manual-review",

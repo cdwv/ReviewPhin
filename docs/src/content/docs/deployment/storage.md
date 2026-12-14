@@ -80,7 +80,19 @@ Set the module path or package name:
 STORAGE_PROVIDER_MODULE=@my-org/reviewphin-postgres
 ```
 
-A custom adapter must report the current storage contract revision, `storage-v007`, implement claim-aware interaction-job operations, and store one metrics record per harness session. Implementation details are in [custom storage adapters](../../development/custom-storage/).
+A custom adapter must report the current storage contract revision, `storage-v009`, implement claim-aware interaction-job operations, and store one metrics record per harness session. Implementation details are in [custom storage adapters](../../development/custom-storage/).
+
+### Upgrading to storage-v009
+
+Stop older processes and back up storage before upgrading. SQLite migration `sqlite:0015_v9_harness_config` and Flotiq migration `v009` add a nullable text field for harness settings. They leave existing profile values, pins and tokens in place. Profiles with an existing token or custom endpoint keep those settings bound to Copilot. An upgrade from v007 also applies the v008 migration below.
+
+Run `reviewphin model-profile list --output json` to inspect the effective harness and public options. Run `reviewphin model-profile check` to check model availability where discovery is supported.
+
+### Upgrading to storage-v008
+
+Stop older processes and back up storage before running the new server or a CLI command that opens storage. SQLite migration `sqlite:0014_v8_model_profile_harness` and Flotiq migration `v008` add an optional harness to each model profile. They pin existing profiles to `copilot` once. Flotiq updates profiles in batches and can resume after an interruption.
+
+Run `reviewphin model-profile list --output json` after the upgrade. Existing profiles should show `copilot` in both `harness` and `effectiveHarness`. See [model profiles](../../management/model-profiles/#choose-a-harness) to clear a pin.
 
 ### Upgrading to storage-v007
 

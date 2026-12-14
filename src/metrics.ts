@@ -3,9 +3,10 @@ import { relative, resolve } from "node:path";
 
 import { glob } from "glob";
 
+import type { HarnessDefinition, HarnessUsageUnit } from "./harness/adapter.js";
 import {
-  COPILOT_NANO_AI_UNIT,
   summarizeHarnessSession,
+  toStoredSessionMetrics,
 } from "./harness/run-metrics.js";
 import type { HarnessRunLogRecord } from "./harness/run-log.js";
 import type {
@@ -23,6 +24,7 @@ export interface MetricsDateRange {
 }
 
 export interface MetricsSessionsFilters extends MetricsDateRange {
+  harness?: string;
   connection: string | null;
 }
 
@@ -86,6 +88,7 @@ export interface MetricsConnectionRow {
 }
 
 export interface MetricsUnitGroup {
+  harness: string;
   unit: string | null;
   runs: MetricsRunRow[];
   summary: MetricsSummaryRow[];
@@ -176,6 +179,7 @@ export async function loadMetricsSessions(
     metrics.push(
       ...(await listAll(storage.stores.interactionRunMetrics, {
         filters: {
+          ...(filters.harness ? { harness: { eq: filters.harness } } : {}),
           interactionRunId: {
             in: runs.slice(offset, offset + 100).map((run) => run.id),
           },
@@ -196,7 +200,11 @@ export async function loadMetricsSessions(
 
 export async function collectMetrics(
   storage: StorageHelpers,
-  input: { runLogDirectory: string; dryRun: boolean },
+  input: {
+    runLogDirectory: string;
+    dryRun: boolean;
+    adapters: readonly HarnessDefinition[];
+  },
 ): Promise<MetricsCollectResult> {
   const runLogDirectory = resolve(input.runLogDirectory);
   const paths = (
@@ -225,6 +233,18 @@ export async function collectMetrics(
       result.invalid += 1;
       continue;
     }
+    // A JSON file can still be malformed. Keep invalid IDs out of storage queries.
+    if (
+      !record ||
+      typeof record !== "object" ||
+      Array.isArray(record) ||
+      (record.metadata?.interactionRunId != null &&
+        typeof record.metadata.interactionRunId !== "string") ||
+      (record.sessionId != null && typeof record.sessionId !== "string")
+    ) {
+      result.invalid += 1;
+      continue;
+    }
     const interactionRunId = record.metadata?.interactionRunId;
     if (!interactionRunId) {
       result.skipped += 1;
@@ -238,11 +258,7 @@ export async function collectMetrics(
     }
     let envelope;
     try {
-      envelope = summarizeHarnessSession(record, {
-        includeLegacyPremiumRequestCost:
-          interactionRun.providerBaseUrl === null &&
-          interactionRun.providerType === null,
-      });
+      envelope = summarizeHarnessSession(record, input.adapters);
     } catch {
       result.invalid += 1;
       continue;
@@ -257,40 +273,34 @@ export async function collectMetrics(
       harness: { eq: envelope.harness },
       harnessSessionKey: { eq: envelope.harnessSessionKey },
     });
+    // Do not replace historical billing with an unreported amount on replay.
+    if (
+      existing?.usageUnit &&
+      input.adapters
+        .find((adapter) => adapter.metricsName === envelope.harness)
+        ?.usageUnits.some(
+          (unit) => unit.id === existing.usageUnit && unit.deprecated,
+        )
+    ) {
+      result.unchanged += 1;
+      continue;
+    }
     const sessionType =
       envelope.sessionType === "unknown"
         ? inferLegacySessionType(relative(runLogDirectory, path))
         : envelope.sessionType;
-    const metrics = envelope.metrics;
-    const value = {
-      interactionRunId,
-      harness: envelope.harness,
-      harnessSessionKey: envelope.harnessSessionKey,
-      sessionType,
-      triggerKind: existing?.triggerKind ?? null,
-      promptMode: existing?.promptMode ?? sessionType,
-      promptChars: metrics.promptChars,
-      promptContextChangedFiles: existing?.promptContextChangedFiles ?? 0,
-      promptContextPriorDiscussions:
-        existing?.promptContextPriorDiscussions ?? 0,
-      promptContextComments: existing?.promptContextComments ?? 0,
-      assistantTurns: metrics.assistantTurns,
-      assistantCalls: metrics.assistantCalls,
-      toolExecutions: metrics.toolExecutions,
-      viewToolCalls: metrics.viewToolCalls,
-      globToolCalls: metrics.globToolCalls,
-      inputTokens: metrics.inputTokens,
-      outputTokens: metrics.outputTokens,
-      cacheReadTokens: metrics.cacheReadTokens,
-      cacheWriteTokens: metrics.cacheWriteTokens,
-      reasoningTokens: metrics.reasoningTokens,
-      apiDurationMs: metrics.apiDurationMs,
-      usageUnit: metrics.usageUnit,
-      usageAmount: metrics.usageAmount,
-      usageByModelJson: JSON.stringify(metrics.usageByModel),
-      repeatedViewReads: metrics.repeatedViewReads,
-      repeatedViewPathsJson: JSON.stringify(metrics.repeatedViewPaths),
-    };
+    const value = toStoredSessionMetrics(
+      { ...envelope, sessionType },
+      {
+        interactionRunId,
+        triggerKind: existing?.triggerKind ?? null,
+        promptMode: existing?.promptMode ?? sessionType,
+        promptContextChangedFiles: existing?.promptContextChangedFiles ?? 0,
+        promptContextPriorDiscussions:
+          existing?.promptContextPriorDiscussions ?? 0,
+        promptContextComments: existing?.promptContextComments ?? 0,
+      },
+    );
     if (existing && metricsRecordEquals(existing, value)) {
       result.unchanged += 1;
       continue;
@@ -329,24 +339,22 @@ function inferLegacySessionType(path: string): string {
   return "unknown";
 }
 
-export function formatUsageAmount(
+export function usagePresentation(
   unit: string | null,
-  amount: number | null,
-): string {
-  if (amount === null) {
-    return "~";
-  }
-  const display =
-    unit === COPILOT_NANO_AI_UNIT ? amount / 1_000_000_000 : amount;
-  return Number.isInteger(display)
-    ? String(display)
-    : display.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
-}
-
-export function displayUsageUnit(unit: string | null): string {
-  return unit === COPILOT_NANO_AI_UNIT
-    ? "github.copilot.ai-credit"
-    : (unit ?? "usage not reported");
+  units: readonly HarnessUsageUnit[],
+) {
+  const definition = units.find((candidate) => candidate.id === unit);
+  const scale = definition?.unitsPerDisplayUnit ?? 1;
+  return {
+    label: definition?.displayUnit ?? unit ?? "usage not reported",
+    format(amount: number | null): string {
+      if (amount === null) return "~";
+      const display = amount / scale;
+      return Number.isInteger(display)
+        ? String(display)
+        : display.toFixed(9).replace(/0+$/, "").replace(/\.$/, "");
+    },
+  };
 }
 
 function buildUnitGroups(
@@ -360,28 +368,35 @@ function buildUnitGroups(
   const connectionById = new Map(
     connections.map((connection) => [connection.id, connection]),
   );
-  const byUnit = new Map<string | null, InteractionRunMetricsRecord[]>();
+  const groups = new Map<string, InteractionRunMetricsRecord[]>();
   for (const metric of metrics) {
-    const values = byUnit.get(metric.usageUnit) ?? [];
+    const key = JSON.stringify([metric.harness, metric.usageUnit]);
+    const values = groups.get(key) ?? [];
     values.push(metric);
-    byUnit.set(metric.usageUnit, values);
+    groups.set(key, values);
   }
-  return [...byUnit.entries()]
-    .sort(([left], [right]) =>
-      left === null ? 1 : right === null ? -1 : left.localeCompare(right),
+  return [...groups.values()]
+    .map((values) =>
+      buildUnitGroup(values, runById, tenantById, connectionById),
     )
-    .map(([unit, unitMetrics]) =>
-      buildUnitGroup(unit, unitMetrics, runById, tenantById, connectionById),
+    .sort(
+      (a, b) =>
+        a.harness.localeCompare(b.harness) ||
+        (a.unit === null
+          ? 1
+          : b.unit === null
+            ? -1
+            : a.unit.localeCompare(b.unit)),
     );
 }
 
 function buildUnitGroup(
-  unit: string | null,
   metrics: InteractionRunMetricsRecord[],
   runById: Map<string, InteractionRunRecord>,
   tenantById: Map<string, TenantRecord>,
   connectionById: Map<string, PlatformConnectionRecord>,
 ): MetricsUnitGroup {
+  const { harness, usageUnit: unit } = metrics[0]!;
   const groupedRuns = new Map<string, InteractionRunMetricsRecord[]>();
   for (const metric of metrics) {
     const values = groupedRuns.get(metric.interactionRunId) ?? [];
@@ -411,6 +426,7 @@ function buildUnitGroup(
     .sort((left, right) => left.startedAt.localeCompare(right.startedAt));
 
   return {
+    harness,
     unit,
     runs,
     summary: buildSummary(runs),

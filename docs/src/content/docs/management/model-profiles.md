@@ -5,7 +5,7 @@ description: Configure Copilot CLI, OpenAI-compatible endpoints, Azure OpenAI, a
 
 ReviewPhin selects models through named profiles stored in the database. When no profile is active, it uses the bundled GitHub Copilot CLI.
 
-A model profile changes how the Copilot CLI harness talks to a backend. Today ReviewPhin has one supported harness: the GitHub Copilot CLI wrapper. OpenAI-compatible, Azure OpenAI, and Anthropic profiles configure that harness with different provider settings; they do not switch to a different runtime.
+A harness runs the model session. GitHub Copilot CLI (`copilot`) is currently the only supported harness. It can use native Copilot access or a custom provider such as an OpenAI-compatible endpoint, Azure OpenAI, or Anthropic.
 
 Examples use `reviewphin` for readability — see [running the CLI](../#running-the-cli).
 
@@ -14,7 +14,26 @@ Examples use `reviewphin` for readability — see [running the CLI](../#running-
 1. `/reviewphin-profile <name>` in the code review description.
 2. The tenant profile set with `tenant set-profile`.
 3. The database default profile.
-4. Plain Copilot CLI fallback.
+4. The server default harness with its own model settings.
+
+## Choose a harness
+
+Review, reply, routing, and memory sessions all use the selected profile's harness. A new profile without a pin follows `REVIEWPHIN_DEFAULT_HARNESS`, which defaults to `copilot`. The upgrade pins all existing profiles to `copilot` so they keep their current behavior.
+
+```bash
+reviewphin model-profile add --name team --harness copilot
+reviewphin model-profile list
+reviewphin model-profile add --name team --clear-harness
+reviewphin model-profile check --name team
+```
+
+Omitting `--harness` on an update keeps the stored setting. Clearing it restores inheritance. The list shows both the stored and effective harness. If the selected harness cannot run a profile, ReviewPhin reports the error and never switches harnesses automatically.
+
+Use `reviewphin model-profile add --help --harness copilot` to list the supported options. A saved token stays bound to its harness and destination even if the server default changes. When switching harnesses, use `--clear-harness-options` to discard the previous settings. When changing or clearing the endpoint or switching harnesses, explicitly replace a saved token with `--auth-token` or remove it with `--clear-auth-token`.
+
+A retry can resume a saved comment batch only on its original harness. If the harness changes during a partially published batch, restore the original selection before retrying.
+
+Startup checks profile fields without contacting model catalogs. Run `model-profile check` to validate all profiles and their explicit model names. Custom provider catalogs cannot currently be verified, so those checks return a nonzero exit code.
 
 ## Copilot CLI profile
 
@@ -64,6 +83,16 @@ reviewphin model-profile available-models --auth-token github_pat_xxxxxxxxxxxxxx
 The direct token is used only for that catalog request. ReviewPhin does not store or display it. `--model-profile` and `--auth-token` cannot be used together.
 
 The table includes the model ID, display name, supported reasoning efforts, default effort, and vision support. Use `--output plain` for tab-separated rows or `--output json` for structured output.
+
+## Provider query parameters
+
+Use an absolute `http://` or `https://` URL without embedded credentials or a fragment. Percent-encode spaces (`%20`), double quotes (`%22`), and angle brackets (`%3C` and `%3E`) in paths and query values. ReviewPhin rejects unescaped delimiters in new and saved profiles.
+
+ReviewPhin stores the full `--base-url` in the profile. Use `--auth-token` for credentials. Profile output and new run metadata omit the query string. Changing even one query parameter requires replacing or clearing a saved token.
+
+For Azure, a URL such as `https://my-resource.openai.azure.com?api-version=2025-01-01` with `--provider-type azure` uses Copilot's API version option. Use the version supported by your deployment and keep `api-version` as the only parameter.
+
+For other query strings, ReviewPhin passes the URL through and logs a warning. The bundled Copilot CLI can append the request path after the query string, changing the last parameter. Prefer a query-free gateway URL for those endpoints.
 
 ## OpenAI-compatible endpoint
 
@@ -200,19 +229,20 @@ The suggested models are examples. Availability depends on the account or organi
 
 When you create or update a profile, ReviewPhin resolves the complete result first. It then checks every explicit native Copilot model against the catalog for that profile's credentials before changing storage. This includes stored model values retained during a partial update.
 
+When a catalog lists supported reasoning levels, ReviewPhin checks the effective effort for each model, including inherited routing settings. An unsupported effort fails even with `--ignore-missing-model`. An empty list leaves the effort unverified.
+
 If an explicit model is missing, or the catalog cannot be loaded, the command fails and leaves both the profile and the current default unchanged. An unset native review model is valid: `null` tells Copilot CLI to choose its default and does not require a catalog lookup. An unset text-generation model inherits the review model, so the explicit review model is checked once.
 
 Custom providers do not share one reliable model-discovery endpoint or metadata format. ReviewPhin therefore cannot verify their model IDs. Use `--ignore-missing-model` when you have verified a custom provider separately and want to save it anyway, as shown in the examples above. The flag still attempts validation where discovery is supported and prints a warning explaining whether a model was missing or availability could not be verified.
 
-Validation happens only when `model-profile add` writes a profile. Selecting a stored profile with `model-profile set-default`, assigning it to a tenant, or starting a review does not query the catalog again. If availability changes later, the provider's existing session error and retry behavior applies.
+Model discovery runs during `model-profile add` and `model-profile check` for explicitly configured native models. Selecting a stored profile with `model-profile set-default`, assigning it to a tenant, or starting a review does not query the catalog again. If availability changes later, the provider's existing session error and retry behavior applies.
 
 ## Updating profiles
 
 Re-run `model-profile add` with the same `--name` to update fields. Nullable fields can be cleared:
 
 ```bash
-reviewphin model-profile add --name my-profile --clear-base-url
-reviewphin model-profile add --name my-profile --clear-auth-token
+reviewphin model-profile add --name my-profile --clear-base-url --clear-auth-token
 ```
 
 `--clear-base-url` also clears the stored provider type and wire API. You cannot set new values for provider type or wire API in the same command that clears the base URL.

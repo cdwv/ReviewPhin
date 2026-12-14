@@ -23,7 +23,7 @@ export function isReviewPhinPath(path: string): boolean {
   );
 }
 
-/** Register local directories; Copilot discovers their modular rules and skills. */
+/** Locate the repository guidance and skill directories for the selected harness. */
 export async function loadRepositoryCustomizations(
   workingDirectory?: string,
 ): Promise<RepositoryCustomizations | undefined> {
@@ -38,7 +38,7 @@ export async function loadRepositoryCustomizations(
   await rejectLinkedContent(root);
   if (!(await isDirectory(root))) return undefined;
 
-  // The bundled CLI omits AGENTS.md in additional instruction directories.
+  // Supply AGENTS.md separately for harnesses that do not discover it.
   let instructions: string | undefined;
   try {
     const path = join(root, "AGENTS.md");
@@ -69,7 +69,7 @@ async function isDirectory(path: string): Promise<boolean> {
 }
 
 // Workspaces are prepared before session creation. Inspect metadata only;
-// Copilot remains responsible for loading modular instructions and skills.
+// Each adapter loads its own modular instructions and skills.
 async function rejectLinkedContent(root: string): Promise<void> {
   const pending = [root];
   while (pending.length) {

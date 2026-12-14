@@ -353,6 +353,50 @@ function tokenizeEvidence(findings, changedFiles, result) {
   return [...terms].slice(0, 400);
 }
 
+// Copilot logs already store the full event stream. Decode it offline to
+// preserve historical evidence without duplicating tool output in new logs.
+function sessionEvidence(session, events) {
+  if (session.evidence) return session.evidence;
+  if (session.harness !== undefined && session.harness !== "github.copilot-sdk")
+    return {};
+  const instructions = extractAgentInstructions(
+    events.find((event) => event?.type === "system.message")?.data?.content,
+  );
+  const calls = events
+    .filter(
+      (event) =>
+        event?.type === "tool.execution_start" ||
+        event?.type === "external_tool.requested",
+    )
+    .slice(0, 250)
+    .map((event) => ({
+      type: event.type,
+      toolCallId: event?.data?.toolCallId ?? event?.data?.id ?? null,
+      detail: truncateText(
+        canonicalStringify(
+          Object.fromEntries(
+            Object.entries(event?.data ?? {}).filter(
+              ([key]) => !["interactionId", "turnId", "model"].includes(key),
+            ),
+          ),
+        ),
+        1800,
+      ),
+    }));
+
+  const results = events
+    .filter(
+      (event) =>
+        event?.type === "tool.execution_complete" ||
+        event?.type === "external_tool.completed",
+    )
+    .map((event) => ({
+      toolCallId: event?.data?.toolCallId ?? null,
+      content: eventResultText(event),
+    }));
+  return { instructions, calls, results };
+}
+
 function summarizeSessions(runDirectory, logsRoot, terms) {
   const paths = listSessionFiles(runDirectory);
   if (paths.length === 0) {
@@ -381,46 +425,20 @@ function summarizeSessions(runDirectory, logsRoot, terms) {
       const type = String(event?.type ?? "unknown");
       eventCounts[type] = (eventCounts[type] ?? 0) + 1;
     }
-    const systemContent = events.find(
-      (event) => event?.type === "system.message",
-    )?.data?.content;
-    const agentInstructions = extractAgentInstructions(systemContent);
-    const currentFingerprint = agentInstructions
-      ? sha256(agentInstructions).slice(0, 16)
-      : null;
+    const evidence = sessionEvidence(session, events);
+    const currentFingerprint =
+      typeof evidence.instructions === "string" && evidence.instructions
+        ? sha256(evidence.instructions).slice(0, 16)
+        : null;
     promptFingerprint ??= currentFingerprint;
-
-    const calls = events
-      .filter(
-        (event) =>
-          event?.type === "tool.execution_start" ||
-          event?.type === "external_tool.requested",
-      )
-      .slice(0, 250)
-      .map((event) => ({
-        type: event.type,
-        toolCallId: event?.data?.toolCallId ?? event?.data?.id ?? null,
-        detail: truncateText(
-          canonicalStringify(
-            Object.fromEntries(
-              Object.entries(event?.data ?? {}).filter(
-                ([key]) => !["interactionId", "turnId", "model"].includes(key),
-              ),
-            ),
-          ),
-          1800,
-        ),
-      }));
-
-    for (const event of events) {
-      if (
-        event?.type !== "tool.execution_complete" &&
-        event?.type !== "external_tool.completed"
-      ) {
-        continue;
-      }
-      const text = eventResultText(event);
-      if (!text) continue;
+    const calls = Array.isArray(evidence.calls)
+      ? evidence.calls.slice(0, 250)
+      : [];
+    for (const result of Array.isArray(evidence.results)
+      ? evidence.results
+      : []) {
+      const text = result?.content;
+      if (typeof text !== "string" || !text) continue;
       const lower = text.toLocaleLowerCase();
       let relevance = 0;
       for (const term of terms) {
@@ -434,12 +452,13 @@ function summarizeSessions(runDirectory, logsRoot, terms) {
       evidenceCandidates.push({
         relevance,
         sessionPath: relative(logsRoot, path).replaceAll("\\", "/"),
-        toolCallId: event?.data?.toolCallId ?? null,
+        toolCallId: result.toolCallId ?? null,
         content: text,
       });
     }
 
     sessions.push({
+      harness: session.harness ?? "github.copilot-sdk",
       path: relative(logsRoot, path).replaceAll("\\", "/"),
       startedAt: session.startedAt ?? null,
       finishedAt: session.finishedAt ?? null,

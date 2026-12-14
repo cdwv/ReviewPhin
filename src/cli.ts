@@ -7,12 +7,25 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 
 import {
+  profileAddHelp,
+  validateProfileFlags,
+  parseProfileUpdate,
+  validateProfileOptionNames,
+} from "./cli/model-profile-options.js";
+import {
   loadConfig,
   modelProfileNameSchema,
   tenantConfigSchema,
 } from "./config.js";
 import { loadLocalEnvFile } from "./env.js";
-import type { ModelCatalogClientFactory } from "./review/model-catalog.js";
+import type { HarnessDefinition } from "./harness/adapter.js";
+import {
+  profileOptions,
+  providerFields,
+  type HarnessOptions,
+} from "./harness/profile.js";
+import { createHarnessCatalog, registeredHarnesses } from "./harness/index.js";
+import { providerUrlForDisplay } from "./harness/provider-url.js";
 import { maskSecret } from "./review/model-profiles.js";
 import {
   reviewPublicationModeSchema,
@@ -25,8 +38,7 @@ import type { ReviewResult } from "./review/types.js";
 import { parsePersistedReviewResult } from "./review/persisted-review-result.js";
 import {
   collectMetrics,
-  displayUsageUnit,
-  formatUsageAmount,
+  usagePresentation,
   loadMetricsSessions,
   parseMetricsDateRange,
   type MetricsCollectResult,
@@ -39,12 +51,12 @@ import {
 } from "./storage/runtime.js";
 import { resolveModelProfileUpsertInput } from "./storage/model-profile-upsert.js";
 import { listAll, type StorageHelpers } from "./storage/storage-helpers.js";
-import { createInteractionJobDedupeKey } from "./utils/ids.js";
-import { createId } from "./utils/ids.js";
+import { createInteractionJobDedupeKey, createId } from "./utils/ids.js";
 import { createLogger } from "./logger.js";
 import type {
   DiscussionMappingRecord,
   EntityStore,
+  ModelProfileRecord,
   InteractionJobRecord,
   InteractionRunRecord,
   CodeReviewSnapshotRecord,
@@ -55,7 +67,6 @@ import type {
   StoreListOrder,
   TenantDeletionSummary,
   TenantRecord,
-  UpsertModelProfileInput,
 } from "./storage/contract/index.js";
 import {
   getPlatforms,
@@ -84,6 +95,7 @@ import {
   writeStoredReviewReports,
 } from "./cli/stored-review-reports.js";
 import {
+  checkModelProfiles,
   listAvailableModels,
   validateProfileModels,
 } from "./cli/model-profile-models.js";
@@ -100,7 +112,8 @@ import {
 } from "./cli/output.js";
 
 export interface CliDependencies extends CliOutputDependencies {
-  readonly modelCatalogClientFactory?: ModelCatalogClientFactory | undefined;
+  readonly harnessDefinitions?: readonly HarnessDefinition[];
+  readonly createHarnessCatalog?: typeof createHarnessCatalog | undefined;
 }
 
 interface ParsedCliArgs {
@@ -130,6 +143,9 @@ export interface PlatformConnectionCliResult {
 }
 
 export interface ModelProfileCliResult {
+  readonly harness: string | null;
+  readonly effectiveHarness: string;
+  readonly harnessOptions: HarnessOptions;
   readonly name: string;
   readonly providerBaseUrl: string | null;
   readonly providerType: string | null;
@@ -172,37 +188,6 @@ const tenantProfileSchema = tenantLookupBaseSchema
   })
   .superRefine(refineTenantLookup);
 
-const modelProfileSchema = z.object({
-  name: modelProfileNameSchema,
-  providerBaseUrl: z.string().url().optional(),
-  providerType: z.enum(["openai", "azure", "anthropic"]).optional(),
-  wireApi: z.enum(["completions", "responses"]).optional(),
-  authToken: z.string().min(1).optional(),
-  reviewModel: z.string().min(1).optional(),
-  textGenerationModel: z.string().min(1).optional(),
-  routingModel: z.string().min(1).optional(),
-  routingReasoningEffort: z.enum(["low", "medium", "high", "xhigh"]).optional(),
-  reviewReasoningEffort: z.enum(["low", "medium", "high", "xhigh"]).optional(),
-  textGenerationReasoningEffort: z
-    .enum(["low", "medium", "high", "xhigh"])
-    .optional(),
-  isDefault: z.boolean().optional(),
-  databasePath: z.string().min(1).optional(),
-});
-
-const clearableModelProfileFields = [
-  "base-url",
-  "provider-type",
-  "wire-api",
-  "auth-token",
-  "review-model",
-  "text-generation-model",
-  "routing-model",
-  "routing-reasoning-effort",
-  "review-reasoning-effort",
-  "text-generation-reasoning-effort",
-] as const;
-
 const modelProfileLookupSchema = z.object({
   name: modelProfileNameSchema,
   databasePath: z.string().min(1).optional(),
@@ -210,6 +195,7 @@ const modelProfileLookupSchema = z.object({
 
 const availableModelsSchema = z
   .object({
+    harness: z.string().trim().min(1).optional(),
     modelProfileName: modelProfileNameSchema.optional(),
     authToken: z.string().min(1).optional(),
     databasePath: z.string().min(1).optional(),
@@ -217,6 +203,10 @@ const availableModelsSchema = z
   .refine(
     (value) => !(value.modelProfileName && value.authToken),
     "Cannot use --model-profile and --auth-token together",
+  )
+  .refine(
+    (value) => !(value.modelProfileName && value.harness),
+    "Cannot use --model-profile and --harness together",
   );
 
 const storageMigrationSchema = z.object({
@@ -617,13 +607,6 @@ function output(): CliOutput {
   return cliOutputStorage.getStore() ?? new CliOutput("pretty");
 }
 
-function modelCatalogDependencies(dependencies: CliDependencies) {
-  return {
-    output: output(),
-    clientFactory: dependencies.modelCatalogClientFactory,
-  };
-}
-
 function prettyHeading(value: string): string {
   return output().style("heading", value);
 }
@@ -685,24 +668,28 @@ export async function runCli(
   argv: string[] = process.argv.slice(2),
   dependencies: CliDependencies = {},
 ): Promise<number> {
-  const parsed = parseCliArgs(argv);
+  return runParsedCli(parseCliArgs(argv), dependencies);
+}
+
+function runParsedCli(parsed: ParsedCliArgs, dependencies: CliDependencies) {
   const cliOutput = new CliOutput(
     resolveOutputMode(parsed.options),
     dependencies,
   );
   return cliOutputStorage.run(cliOutput, () =>
-    runCliCommand(argv, dependencies),
+    runCliCommand(parsed, dependencies),
   );
 }
 
 async function runCliCommand(
-  argv: string[],
+  { positionals, options }: ParsedCliArgs,
   dependencies: CliDependencies,
 ): Promise<number> {
   loadLocalEnvFile();
   const config = loadConfig();
-  const { positionals, options } = parseCliArgs(argv);
   const [resource, action, subAction] = positionals;
+  const definitions = dependencies.harnessDefinitions ?? registeredHarnesses;
+  validateProfileOptionNames(definitions);
   const logger = createLogger(
     output().mode === "json" || (resource === "mr" && action === "review")
       ? "silent"
@@ -711,7 +698,12 @@ async function runCliCommand(
   );
 
   if (options.help === true || options.help === "true") {
-    printHelp(positionals);
+    printHelp(
+      positionals,
+      true,
+      definitions,
+      resource === "model-profile" ? options.harness : undefined,
+    );
     return 0;
   }
 
@@ -1210,8 +1202,33 @@ async function runCliCommand(
     });
   }
 
+  if (resource === "model-profile" && action && action !== "add")
+    validateProfileFlags(action, options);
+  const loadCatalog = dependencies.createHarnessCatalog ?? createHarnessCatalog;
+  if (resource === "model-profile" && action === "check") {
+    const catalog = await loadCatalog(config);
+    const name = modelProfileNameSchema.optional().parse(options.name);
+    return withStorage(options, config, async (storage) => {
+      if (name) {
+        const profile = await storage.stores.modelProfiles.get(name);
+        if (!profile)
+          throw new CliError(
+            "model_profile_not_found",
+            `Model profile "${name}" was not found.`,
+          );
+        return checkModelProfiles([profile], catalog, output());
+      }
+      const profiles = await listAll(storage.stores.modelProfiles, {
+        order: [{ field: "name", direction: "asc" }],
+      });
+      return checkModelProfiles(profiles, catalog, output());
+    });
+  }
+
   if (resource === "model-profile" && action === "available-models") {
+    const catalog = await loadCatalog(config);
     const selection = availableModelsSchema.parse({
+      harness: options.harness,
       modelProfileName: options["model-profile"],
       authToken: options["auth-token"],
       databasePath: options["sqlite-database-path"],
@@ -1219,9 +1236,12 @@ async function runCliCommand(
     if (!selection.modelProfileName) {
       return listAvailableModels(
         null,
-        selection.authToken ?? null,
-        config,
-        modelCatalogDependencies(dependencies),
+        {
+          ...catalog,
+          defaultHarness: selection.harness ?? catalog.defaultHarness,
+        },
+        output(),
+        selection.authToken,
       );
     }
     const profileName = selection.modelProfileName;
@@ -1235,59 +1255,50 @@ async function runCliCommand(
           { profileName },
         );
       }
-      return listAvailableModels(
-        profile,
-        null,
-        config,
-        modelCatalogDependencies(dependencies),
-      );
+      return listAvailableModels(profile, catalog, output());
     });
   }
 
   if (resource === "model-profile" && action === "add") {
-    assertNoConflictingModelProfileFieldOptions(options);
-    const profile = modelProfileSchema.parse({
+    const catalog = await loadCatalog(config);
+    const { name } = modelProfileLookupSchema.parse({
       name: options.name,
-      providerBaseUrl: options["base-url"],
-      providerType: options["provider-type"],
-      wireApi: options["wire-api"],
-      authToken: options["auth-token"],
-      reviewModel: options["review-model"],
-      textGenerationModel: options["text-generation-model"],
-      reviewReasoningEffort: options["review-reasoning-effort"],
-      textGenerationReasoningEffort:
-        options["text-generation-reasoning-effort"],
-      routingModel: options["routing-model"],
-      routingReasoningEffort: options["routing-reasoning-effort"],
-      isDefault:
-        "default" in options
-          ? options.default === true || options.default === "true"
-          : undefined,
       databasePath: options["sqlite-database-path"],
     });
     return withStorage(options, config, async (storage) => {
-      const upsertInput = buildModelProfileUpsertInput(options, profile);
-      const existingProfile = await storage.stores.modelProfiles.get(
-        profile.name,
+      const existing = await storage.stores.modelProfiles.get(name);
+      const { update: upsertInput, ignoreMissingModel } = parseProfileUpdate(
+        name,
+        existing?.harness ?? null,
+        options,
+        catalog,
       );
       const effectiveProfile = resolveModelProfileUpsertInput(
-        existingProfile,
+        existing,
         upsertInput,
+        catalog,
       );
       const modelValidation = await validateProfileModels(
         effectiveProfile,
-        isTrueOption(options["ignore-missing-model"]),
-        config,
-        modelCatalogDependencies(dependencies),
+        ignoreMissingModel,
+        catalog,
+        output(),
       );
-      const savedProfile = await storage.upsertModelProfile(upsertInput);
+      const savedProfile = await storage.upsertModelProfile(
+        upsertInput,
+        catalog,
+      );
       const result = {
-        ...summarizeModelProfile(savedProfile),
+        ...summarizeModelProfile(
+          savedProfile,
+          catalog.defaultHarness,
+          catalog.adapters,
+        ),
         modelValidation,
       };
       output().result(result, {
-        pretty: `${formatModelProfileSummary("Model profile saved.", savedProfile)}\n${prettyField("modelValidation", modelValidation.status)}`,
-        plain: `${formatModelProfileSummary("model profile saved", savedProfile, true)}\nmodelValidation: ${modelValidation.status}`,
+        pretty: `${formatModelProfileSummary("Model profile saved.", result)}\n${prettyField("modelValidation", modelValidation.status)}`,
+        plain: `${formatModelProfileSummary("model profile saved", result, true)}\nmodelValidation: ${modelValidation.status}`,
       });
       return 0;
     });
@@ -1301,7 +1312,9 @@ async function runCliCommand(
           { field: "name", direction: "asc" },
         ],
       });
-      const result = profiles.map(summarizeModelProfile);
+      const result = profiles.map((profile) =>
+        summarizeModelProfile(profile, config.defaultHarness, definitions),
+      );
       output().result(result, {
         pretty:
           result.length === 0
@@ -1340,18 +1353,15 @@ async function runCliCommand(
 
       const result = {
         removed: true,
-        ...summarizeModelProfile(removedProfile),
+        ...summarizeModelProfile(
+          removedProfile,
+          config.defaultHarness,
+          definitions,
+        ),
       };
       output().result(result, {
-        pretty: formatModelProfileSummary(
-          "Model profile removed.",
-          removedProfile,
-        ),
-        plain: formatModelProfileSummary(
-          "model profile removed",
-          removedProfile,
-          true,
-        ),
+        pretty: formatModelProfileSummary("Model profile removed.", result),
+        plain: formatModelProfileSummary("model profile removed", result, true),
       });
       return 0;
     });
@@ -1377,15 +1387,19 @@ async function runCliCommand(
         return 1;
       }
 
-      const result = summarizeModelProfile(updatedProfile);
+      const result = summarizeModelProfile(
+        updatedProfile,
+        config.defaultHarness,
+        definitions,
+      );
       output().result(result, {
         pretty: formatModelProfileSummary(
           "Default model profile updated.",
-          updatedProfile,
+          result,
         ),
         plain: formatModelProfileSummary(
           "default model profile updated",
-          updatedProfile,
+          result,
           true,
         ),
       });
@@ -1477,13 +1491,22 @@ async function runCliCommand(
   }
 
   if (resource === "metrics" && action === "sessions") {
-    const config = loadConfig();
     return withStorage(options, config, async (storage) => {
       const range = parseMetricsDateRange({
         from: options.from,
         to: options.to,
       });
+      const selected = options.harness;
+      if (
+        selected !== undefined &&
+        (typeof selected !== "string" || !selected.trim())
+      )
+        throw new Error("--harness requires an ID");
+      const harness =
+        definitions.find((entry) => entry.id === selected)?.metricsName ??
+        selected;
       const result = await loadMetricsSessions(storage, {
+        ...(harness ? { harness } : {}),
         connection:
           typeof options.connection === "string" ? options.connection : null,
         ...range,
@@ -1493,21 +1516,31 @@ async function runCliCommand(
         pretty:
           result.units.length === 0
             ? output().style("muted", "No stored harness metrics found.")
-            : formatMetricsSessionsResult(result, true, allSessions),
-        plain: formatMetricsSessionsResult(result, false, allSessions),
+            : formatMetricsSessionsResult(
+                result,
+                true,
+                allSessions,
+                definitions,
+              ),
+        plain: formatMetricsSessionsResult(
+          result,
+          false,
+          allSessions,
+          definitions,
+        ),
       });
       return 0;
     });
   }
 
   if (resource === "metrics" && action === "collect") {
-    const config = loadConfig();
     return withStorage(options, config, async (storage) => {
       const runLogDirectory =
         typeof options["run-log-dir"] === "string"
           ? resolve(options["run-log-dir"])
           : config.runLogDir;
       const result = await collectMetrics(storage, {
+        adapters: definitions,
         runLogDirectory,
         dryRun: options["dry-run"] === true,
       });
@@ -1523,42 +1556,28 @@ async function runCliCommand(
       `Unsupported command: ${positionals.join(" ") || "(none)"}. Use --help to list commands.`,
     );
   }
-  printHelp(positionals);
+  printHelp(positionals, true, definitions);
   return 1;
 }
 
 export function parseCliArgs(argv: string[]): ParsedCliArgs {
   const positionals: string[] = [];
-  const options: Record<string, string | boolean> = {};
+  const options: Record<string, string | boolean> = Object.create(
+    null,
+  ) as Record<string, string | boolean>;
 
   for (let index = 0; index < argv.length; index += 1) {
-    const token = argv[index];
-    if (token === "-r" || token?.startsWith("-r=")) {
-      const inlineValue = token === "-r" ? undefined : token.slice(3);
-      if (inlineValue !== undefined) {
-        options.report = inlineValue;
-        continue;
-      }
-      const nextToken = argv[index + 1];
-      if (
-        nextToken &&
-        !nextToken.startsWith("--") &&
-        !isRecognizedShortOption(nextToken)
-      ) {
-        options.report = nextToken;
-        index += 1;
-      } else {
-        options.report = true;
-      }
-      continue;
-    }
-    if (!token?.startsWith("--")) {
-      positionals.push(token ?? "");
+    const token = argv[index]!;
+    const shortReport = isReportAlias(token);
+    if (!token.startsWith("--") && !shortReport) {
+      positionals.push(token);
       continue;
     }
 
-    const option = token.slice(2);
-    const [key, inlineValue] = option.split("=", 2);
+    const option = shortReport ? "report" + token.slice(2) : token.slice(2);
+    const equals = option.indexOf("=");
+    const key = equals < 0 ? option : option.slice(0, equals);
+    const inlineValue = equals < 0 ? undefined : option.slice(equals + 1);
     if (!key) {
       continue;
     }
@@ -1569,11 +1588,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
     }
 
     const nextToken = argv[index + 1];
-    if (
-      nextToken &&
-      !nextToken.startsWith("--") &&
-      !isRecognizedShortOption(nextToken)
-    ) {
+    if (nextToken && !nextToken.startsWith("--") && !isReportAlias(nextToken)) {
       options[key] = nextToken;
       index += 1;
       continue;
@@ -1585,7 +1600,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
   return { positionals, options };
 }
 
-function isRecognizedShortOption(token: string): boolean {
+function isReportAlias(token: string): boolean {
   return token === "-r" || token.startsWith("-r=");
 }
 
@@ -1643,6 +1658,8 @@ export function detectCliCommand(
 function printHelp(
   positionals: string[] = [],
   fallbackToAllCommands = true,
+  definitions: readonly HarnessDefinition[] = registeredHarnesses,
+  selected?: string | boolean,
 ): boolean {
   const cliCommand = detectCliCommand();
   const platforms = getPlatforms(createLogger("silent", output().stderr));
@@ -1715,8 +1732,9 @@ function printHelp(
     "tenant set-profile (--tenant-id <id> | --key <key>) --model-profile <name> [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "tenant clear-profile (--tenant-id <id> | --key <key>) [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "tenant remove (--tenant-id <id> | --key <key>) [--sqlite-database-path <path>] [--storage-provider-module <module>] [--workspace-root <path>] [--run-log-dir <path>] [--yes]",
-    "model-profile add --name <name> [--base-url <url>] [--clear-base-url] [--provider-type <type>] [--clear-provider-type] [--wire-api <mode>] [--clear-wire-api] [--auth-token <token>] [--clear-auth-token] [--review-model <name>] [--clear-review-model] [--text-generation-model <name>] [--clear-text-generation-model] [--review-reasoning-effort <low|medium|high|xhigh>] [--clear-review-reasoning-effort] [--text-generation-reasoning-effort <low|medium|high|xhigh>] [--clear-text-generation-reasoning-effort] [--routing-model <name>] [--clear-routing-model] [--routing-reasoning-effort <low|medium|high|xhigh>] [--clear-routing-reasoning-effort] [--default] [--ignore-missing-model] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
-    "model-profile available-models [--model-profile <name> | --auth-token <token>] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
+    ...profileAddHelp(definitions, selected),
+    "model-profile available-models [--model-profile <name> | [--harness <id>] [--auth-token <token>]] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
+    "model-profile check [--name <name>] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "model-profile list [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "model-profile remove --name <name> [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "model-profile set-default --name <name> [--sqlite-database-path <path>] [--storage-provider-module <module>]",
@@ -1725,7 +1743,7 @@ function printHelp(
     "mr describe (--tenant-id <id> | --key <key>) --code-review-id <id> [--current-interaction-job-id <id>] [--trigger-comment-id <id> --trigger-comment-action <create|update> [--trigger-comment-updated-at <iso>] [--trigger-comment-body <text>]] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "mr report --key <tenant-key> [--from <YYYY-MM-DD>] [--latest | --limit <count>] [--code-review-id <id> | --code-review <id>] [--trigger-type <manual-review|direct-mention|follow-up-comment|summary-follow-up> | --type <type>] [--publication-mode <publish|no-publish>] [--report <path> | -r <path>] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "mr review (--tenant-id <id> | --key <tenant-key>) (--trigger-comment-url <url> | --trigger-comment-id <id> | --trigger-text <text> | --trigger-text-file <path>) [--code-review-id <id>] [--force-new] [--watch | --no-watch] [--no-publish | --no-comment] [--report <path> | -r <path>] [--sqlite-database-path <path>] [--storage-provider-module <module>] [--run-log-dir <path>]",
-    "metrics sessions [--connection <name>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--all-sessions] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
+    "metrics sessions [--harness <id>] [--connection <name>] [--from <YYYY-MM-DD>] [--to <YYYY-MM-DD>] [--all-sessions] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
     "metrics collect [--run-log-dir <path>] [--dry-run] [--sqlite-database-path <path>] [--storage-provider-module <module>]",
   );
 
@@ -2785,7 +2803,7 @@ function summarizeInteractionRun(interactionRun: InteractionRunRecord) {
     provider: interactionRun.provider,
     model: interactionRun.model,
     modelProfileName: interactionRun.modelProfileName,
-    providerBaseUrl: interactionRun.providerBaseUrl,
+    providerBaseUrl: providerUrlForDisplay(interactionRun.providerBaseUrl),
     providerType: interactionRun.providerType,
     textGenerationModel: interactionRun.textGenerationModel,
     status: interactionRun.status,
@@ -3418,109 +3436,33 @@ function formatStorageMigrationSummary(
   );
 }
 
-function buildModelProfileUpsertInput(
-  options: Record<string, string | boolean>,
-  profile: z.infer<typeof modelProfileSchema>,
-): UpsertModelProfileInput {
-  const clearBaseUrl = isTrueOption(options["clear-base-url"]);
-  const clearProviderType =
-    clearBaseUrl || isTrueOption(options["clear-provider-type"]);
-  const clearWireApi = clearBaseUrl || isTrueOption(options["clear-wire-api"]);
-
-  return {
-    name: profile.name,
-    ...(clearBaseUrl ? { providerBaseUrl: null } : {}),
-    ...("base-url" in options && !clearBaseUrl
-      ? { providerBaseUrl: profile.providerBaseUrl ?? null }
-      : {}),
-    ...(clearProviderType ? { providerType: null } : {}),
-    ...("provider-type" in options && !clearProviderType
-      ? { providerType: profile.providerType ?? null }
-      : {}),
-    ...(clearWireApi ? { wireApi: null } : {}),
-    ...("wire-api" in options && !clearWireApi
-      ? { wireApi: profile.wireApi ?? null }
-      : {}),
-    ...(isTrueOption(options["clear-auth-token"]) ? { authToken: null } : {}),
-    ...("auth-token" in options && !isTrueOption(options["clear-auth-token"])
-      ? { authToken: profile.authToken ?? null }
-      : {}),
-    ...(isTrueOption(options["clear-review-model"])
-      ? { reviewModel: null }
-      : {}),
-    ...("review-model" in options &&
-    !isTrueOption(options["clear-review-model"])
-      ? { reviewModel: profile.reviewModel ?? null }
-      : {}),
-    ...(isTrueOption(options["clear-text-generation-model"])
-      ? { textGenerationModel: null }
-      : {}),
-    ...("text-generation-model" in options &&
-    !isTrueOption(options["clear-text-generation-model"])
-      ? { textGenerationModel: profile.textGenerationModel ?? null }
-      : {}),
-    ...(isTrueOption(options["clear-review-reasoning-effort"])
-      ? { reviewReasoningEffort: null }
-      : {}),
-    ...("review-reasoning-effort" in options &&
-    !isTrueOption(options["clear-review-reasoning-effort"])
-      ? { reviewReasoningEffort: profile.reviewReasoningEffort ?? null }
-      : {}),
-    ...(isTrueOption(options["clear-text-generation-reasoning-effort"])
-      ? { textGenerationReasoningEffort: null }
-      : {}),
-    ...("text-generation-reasoning-effort" in options &&
-    !isTrueOption(options["clear-text-generation-reasoning-effort"])
-      ? {
-          textGenerationReasoningEffort:
-            profile.textGenerationReasoningEffort ?? null,
-        }
-      : {}),
-    ...(isTrueOption(options["clear-routing-model"])
-      ? { routingModel: null, routingReasoningEffort: null }
-      : {}),
-    ...("routing-model" in options
-      ? { routingModel: profile.routingModel ?? null }
-      : {}),
-    ...(isTrueOption(options["clear-routing-reasoning-effort"])
-      ? { routingReasoningEffort: null }
-      : {}),
-    ...("routing-reasoning-effort" in options
-      ? { routingReasoningEffort: profile.routingReasoningEffort ?? null }
-      : {}),
-    ...("default" in options ? { isDefault: profile.isDefault ?? false } : {}),
-  };
-}
-
-function isTrueOption(value: string | boolean | undefined): boolean {
-  return value === true || value === "true";
-}
-
-interface ModelProfileOutput {
-  name: string;
-  providerBaseUrl: string | null;
-  providerType: string | null;
-  wireApi: string | null;
-  reviewModel: string | null;
-  textGenerationModel: string | null;
-  reviewReasoningEffort: string | null;
-  textGenerationReasoningEffort: string | null;
-  routingModel: string | null;
-  routingReasoningEffort: string | null;
-  isDefault: boolean;
-  authToken: string | null;
-}
-
-type SafeModelProfileOutput = ModelProfileCliResult;
-
 function summarizeModelProfile(
-  profile: ModelProfileOutput,
-): SafeModelProfileOutput {
+  profile: ModelProfileRecord,
+  defaultHarness: string,
+  definitions: readonly HarnessDefinition[] = registeredHarnesses,
+): ModelProfileCliResult {
+  const definition = definitions.find(
+    (d) => d.id === (profile.harness ?? defaultHarness),
+  );
+  let harnessOptions: HarnessOptions = {};
+  let provider: ReturnType<typeof providerFields> = profile;
+  if (definition) {
+    try {
+      const options = profileOptions(profile, definition);
+      provider = providerFields(definition, options);
+      harnessOptions = definition.profile.describe?.(options) ?? options;
+    } catch {
+      // Invalid or retired profiles remain listable and removable. Never show raw JSON.
+    }
+  }
   return {
+    harness: profile.harness,
+    effectiveHarness: profile.harness ?? defaultHarness,
+    harnessOptions,
     name: profile.name,
-    providerBaseUrl: profile.providerBaseUrl,
-    providerType: profile.providerType,
-    wireApi: profile.wireApi,
+    providerBaseUrl: providerUrlForDisplay(provider.providerBaseUrl),
+    providerType: provider.providerType,
+    wireApi: provider.wireApi,
     reviewModel: profile.reviewModel,
     textGenerationModel: profile.textGenerationModel,
     reviewReasoningEffort: profile.reviewReasoningEffort,
@@ -3534,24 +3476,23 @@ function summarizeModelProfile(
 
 function formatModelProfileSummary(
   header: string,
-  profile: ModelProfileOutput,
+  profile: ModelProfileCliResult,
   plain = false,
 ): string {
-  return `${plain ? header : prettyOutcome(header)}\n${formatModelProfileValues(summarizeModelProfile(profile), plain)}`;
+  return `${plain ? header : prettyOutcome(header)}\n${formatModelProfileValues(profile, plain)}`;
 }
 
 function formatModelProfileValues(
-  profile: SafeModelProfileOutput,
+  profile: ModelProfileCliResult,
   _plain = false,
 ): string {
   const fields = [
     ["name", _plain ? profile.name : output().style("strong", profile.name)],
-    ["providerBaseUrl", profile.providerBaseUrl],
-    ["providerType", profile.providerType ?? "native"],
-    [
-      "wireApi",
-      profile.providerBaseUrl ? (profile.wireApi ?? "responses") : "native",
-    ],
+    ["harness", profile.harness ?? "default"],
+    ["effectiveHarness", profile.effectiveHarness],
+    ...Object.entries(profile.harnessOptions).map(
+      ([field, value]) => [field, value] as const,
+    ),
     ["routingModel", profile.routingModel ?? "inherit chatter model"],
     [
       "routingReasoningEffort",
@@ -3583,7 +3524,7 @@ function formatModelProfileValues(
 }
 
 function formatModelProfileTable(
-  profiles: readonly SafeModelProfileOutput[],
+  profiles: readonly ModelProfileCliResult[],
 ): string {
   return formatOutputTable(
     profiles,
@@ -3601,6 +3542,8 @@ function formatModelProfileTable(
         style: (value, profile) =>
           profile.isDefault ? output().style("strong", value) : value,
       },
+      { header: "HARNESS", value: (profile) => profile.harness ?? "default" },
+      { header: "EFFECTIVE", value: (profile) => profile.effectiveHarness },
       { header: "REVIEW MODEL", value: (profile) => profile.reviewModel },
       {
         header: "TEXT MODEL",
@@ -3609,35 +3552,14 @@ function formatModelProfileTable(
       },
       {
         header: "PROVIDER",
-        value: (profile) => profile.providerType ?? "native",
+        value: (profile) =>
+          profile.providerType ?? (profile.providerBaseUrl ? "custom" : null),
         priority: 2,
       },
     ],
     output().columns,
     prettyTableStyles(),
   );
-}
-
-function assertNoConflictingModelProfileFieldOptions(
-  options: Record<string, string | boolean>,
-): void {
-  for (const field of clearableModelProfileFields) {
-    const clearOption = `clear-${field}`;
-    if (!(field in options) || !(clearOption in options)) {
-      continue;
-    }
-
-    throw new Error(`Cannot use --${field} and --${clearOption} together`);
-  }
-
-  if (
-    "clear-base-url" in options &&
-    ("provider-type" in options || "wire-api" in options)
-  ) {
-    throw new Error(
-      "Cannot combine --clear-base-url with --provider-type or --wire-api",
-    );
-  }
 }
 
 async function collectTenantArtifactSummary(
@@ -3831,19 +3753,33 @@ function formatMetricsSessionsResult(
   result: MetricsSessionsResult,
   includeCharts: boolean,
   allSessions: boolean,
+  definitions: readonly HarnessDefinition[] = registeredHarnesses,
 ): string {
   return result.units
-    .map((group) => formatMetricsUnitGroup(group, includeCharts, allSessions))
+    .map((group) =>
+      formatMetricsUnitGroup(
+        group,
+        usagePresentation(
+          group.unit,
+          definitions.find((entry) => entry.metricsName === group.harness)
+            ?.usageUnits ?? [],
+        ),
+        includeCharts,
+        allSessions,
+      ),
+    )
     .join("\n\n");
 }
 
 function formatMetricsUnitGroup(
   group: MetricsUnitGroup,
+  usage: ReturnType<typeof usagePresentation>,
   includeCharts: boolean,
   allSessions: boolean,
 ): string {
-  const unit = displayUsageUnit(group.unit);
+  const unit = usage.label;
   const sections = [
+    prettyHeading(group.harness),
     ...(allSessions
       ? [
           `${prettyHeading(`${unit} sessions`)}\n${decorateTable(
@@ -3862,7 +3798,7 @@ function formatMetricsUnitGroup(
                 row.interactionRunId,
                 row.startedAt,
                 row.sessions,
-                formatUsageAmount(group.unit, row.usageAmount),
+                usage.format(row.usageAmount),
                 row.inputTokens,
                 row.outputTokens,
                 row.toolCalls,
@@ -3873,7 +3809,7 @@ function formatMetricsUnitGroup(
         ]
       : []),
     ...(includeCharts && canRenderMetricsChart(group)
-      ? [formatMetricsChart(group)]
+      ? [formatMetricsChart(group, usage)]
       : []),
     `${prettyHeading(`${unit} summary`)}\n${decorateTable(
       formatTable(
@@ -3887,7 +3823,7 @@ function formatMetricsUnitGroup(
         ],
         group.summary.map((row) => [
           row.stat,
-          formatUsageAmount(group.unit, row.usageAmount),
+          usage.format(row.usageAmount),
           row.inputTokens,
           row.outputTokens,
           row.toolCalls,
@@ -3903,8 +3839,8 @@ function formatMetricsUnitGroup(
               group.models.map((row) => [
                 row.model,
                 row.reviews,
-                formatUsageAmount(group.unit, row.usageAmount),
-                formatUsageAmount(group.unit, row.averageCostPerReview),
+                usage.format(row.usageAmount),
+                usage.format(row.averageCostPerReview),
               ]),
             ),
           )}`,
@@ -3923,7 +3859,7 @@ function formatMetricsUnitGroup(
         group.sessionTypes.map((row) => [
           row.sessionType,
           row.sessions,
-          formatUsageAmount(group.unit, row.usageAmount),
+          usage.format(row.usageAmount),
           row.inputTokens,
           row.outputTokens,
           row.durationMs,
@@ -3934,6 +3870,7 @@ function formatMetricsUnitGroup(
       ? [
           formatMetricsBreakdownChart(
             group,
+            usage,
             "tenant",
             group.tenants.map((row) => ({
               label: row.tenantKey,
@@ -3950,7 +3887,7 @@ function formatMetricsUnitGroup(
           row.tenantKey,
           row.reviews,
           row.sessions,
-          formatUsageAmount(group.unit, row.usageAmount),
+          usage.format(row.usageAmount),
         ]),
       ),
     )}`,
@@ -3958,6 +3895,7 @@ function formatMetricsUnitGroup(
       ? [
           formatMetricsBreakdownChart(
             group,
+            usage,
             "connection",
             group.connections.map((row) => ({
               label: row.connectionName,
@@ -3974,7 +3912,7 @@ function formatMetricsUnitGroup(
           row.connectionName,
           row.reviews,
           row.sessions,
-          formatUsageAmount(group.unit, row.usageAmount),
+          usage.format(row.usageAmount),
         ]),
       ),
     )}`,
@@ -3994,6 +3932,7 @@ function canRenderMetricsBreakdownChart(rows: readonly unknown[]): boolean {
 
 function formatMetricsBreakdownChart(
   group: MetricsUnitGroup,
+  usage: ReturnType<typeof usagePresentation>,
   dimension: "tenant" | "connection",
   rows: Array<{
     label: string;
@@ -4001,14 +3940,12 @@ function formatMetricsBreakdownChart(
     usageAmount: number | null;
   }>,
 ): string {
-  const displayUnit = displayUsageUnit(group.unit);
+  const displayUnit = usage.label;
   const values = rows.map((row) =>
     group.unit === null ? row.sessions : (row.usageAmount ?? 0),
   );
   const formattedValues = rows.map((row) =>
-    group.unit === null
-      ? String(row.sessions)
-      : formatUsageAmount(group.unit, row.usageAmount),
+    group.unit === null ? String(row.sessions) : usage.format(row.usageAmount),
   );
   const maximumValue = Math.max(...values, 1);
   const labelWidth = Math.min(
@@ -4048,7 +3985,10 @@ function canRenderMetricsChart(group: MetricsUnitGroup): boolean {
   );
 }
 
-function formatMetricsChart(group: MetricsUnitGroup): string {
+function formatMetricsChart(
+  group: MetricsUnitGroup,
+  usage: ReturnType<typeof usagePresentation>,
+): string {
   const modelTotals = new Map<string, number>();
   for (const month of group.monthly) {
     for (const model of month.models) {
@@ -4093,7 +4033,7 @@ function formatMetricsChart(group: MetricsUnitGroup): string {
       visualLength += length;
       segments.push("·".repeat(length));
     }
-    return `${month.month} ${segments.join("")}${" ".repeat(Math.max(0, width - visualLength))} ${formatUsageAmount(group.unit, month.total)}`;
+    return `${month.month} ${segments.join("")}${" ".repeat(Math.max(0, width - visualLength))} ${usage.format(month.total)}`;
   });
   const legend = topModels.map((model, index) => {
     const marker = output().color
@@ -4108,7 +4048,7 @@ function formatMetricsChart(group: MetricsUnitGroup): string {
   ) {
     legend.push("· other");
   }
-  return `${prettyHeading(`${displayUsageUnit(group.unit)} monthly by model`)}\n${rows.join("\n")}\n${legend.join("  ")}`;
+  return `${prettyHeading(`${usage.label} monthly by model`)}\n${rows.join("\n")}\n${legend.join("  ")}`;
 }
 
 function formatMetricsCollectResult(result: MetricsCollectResult): string {
@@ -4169,39 +4109,36 @@ export async function runCliEntry(
   argv: string[] = process.argv.slice(2),
   dependencies: CliDependencies = {},
 ): Promise<number> {
-  try {
-    const exitCode = await runCli(argv, dependencies);
-    if (
-      exitCode !== 0 &&
-      resolveOutputMode(parseCliArgs(argv).options) !== "json" &&
-      !isMergeRequestReviewInvocation(argv)
-    ) {
-      const { positionals } = parseCliArgs(argv);
-      cliOutputStorage.run(
-        new CliOutput(
-          resolveOutputMode(parseCliArgs(argv).options),
-          dependencies,
-        ),
-        () => printHelp(positionals, false),
-      );
-    }
-    return exitCode;
-  } catch (error: unknown) {
-    const parsed = parseCliArgs(argv);
-    const mode = resolveErrorOutputMode(parsed.options);
-    const errorOutput = new CliOutput(mode, dependencies);
-    if (mode !== "json" && !isMergeRequestReviewInvocation(argv)) {
-      cliOutputStorage.run(errorOutput, () => {
-        printHelp(parsed.positionals, false);
-      });
-    }
-    errorOutput.error(error);
-    return 1;
+  const parsed = parseCliArgs(argv);
+  const { positionals, options } = parsed;
+  const [resource, action] = positionals;
+  function showFailureHelp(cliOutput: CliOutput) {
+    if (cliOutput.mode === "json" || (resource === "mr" && action === "review"))
+      return;
+    const definitions = dependencies.harnessDefinitions ?? registeredHarnesses;
+    // Unknown harnesses still need usable help alongside the original error.
+    const selected =
+      resource === "model-profile"
+        ? definitions.find((entry) => entry.id === options.harness)?.id
+        : undefined;
+    cliOutputStorage.run(cliOutput, () =>
+      printHelp(positionals, false, definitions, selected),
+    );
   }
 
-  function isMergeRequestReviewInvocation(argv: string[]): boolean {
-    const { positionals } = parseCliArgs(argv);
-    return positionals[0] === "mr" && positionals[1] === "review";
+  try {
+    const exitCode = await runParsedCli(parsed, dependencies);
+    if (exitCode !== 0)
+      showFailureHelp(new CliOutput(resolveOutputMode(options), dependencies));
+    return exitCode;
+  } catch (error: unknown) {
+    const errorOutput = new CliOutput(
+      resolveErrorOutputMode(options),
+      dependencies,
+    );
+    showFailureHelp(errorOutput);
+    errorOutput.error(error);
+    return 1;
   }
 }
 

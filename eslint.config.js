@@ -58,6 +58,24 @@ export default defineConfig(
     },
   },
   {
+    files: ["**/*.ts"],
+    ignores: ["src/harness/copilot/**", "test/**"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["@github/copilot-sdk", "@github/copilot-sdk/*"],
+              message:
+                "Use the harness adapter. Only src/harness/copilot/ may import the Copilot SDK.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ["src/prompts/instruction-types.ts"],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",

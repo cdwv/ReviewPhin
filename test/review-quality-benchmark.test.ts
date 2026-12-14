@@ -18,6 +18,34 @@ describe("review quality benchmark evidence", () => {
     const databasePath = join(workspace, "review-worker.sqlite");
     const logsPath = join(workspace, "run-logs");
     mkdirSync(logsPath);
+    for (const [name, session] of Object.entries({
+      fixture: {
+        harness: "test.fixture",
+        evidence: {
+          instructions: "fixture instructions",
+          calls: [{ type: "view", toolCallId: "a", detail: "file" }],
+          results: [{ toolCallId: "a", content: "fixture read" }],
+        },
+      },
+      unknown: {
+        harness: "other",
+        events: [
+          {
+            type: "tool.execution_complete",
+            data: { content: "wrong format" },
+          },
+        ],
+      },
+      legacy: {
+        events: [
+          { type: "tool.execution_complete", data: { content: "old read" } },
+        ],
+      },
+    })) {
+      const dir = join(logsPath, "run-old", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "session.json"), JSON.stringify(session));
+    }
 
     const database = new DatabaseSync(databasePath);
     try {
@@ -205,13 +233,7 @@ describe("review quality benchmark evidence", () => {
 
       const packet = JSON.parse(
         readFileSync(
-          join(
-            workspace,
-            "benchmark-report",
-            "tmp",
-            "packets",
-            "run-old.json",
-          ),
+          join(workspace, "benchmark-report", "tmp", "packets", "run-old.json"),
           "utf8",
         ),
       ) as {
@@ -220,10 +242,26 @@ describe("review quality benchmark evidence", () => {
         evaluatorVersion: string;
         judgeModel: string;
         evidence: {
+          sessionEvidence: {
+            sessions: unknown[];
+            inspectionEvidence: { content: string }[];
+          };
           codeReview: { details: unknown; changedFiles: unknown[] };
         };
       };
 
+      expect(packet.evidence.sessionEvidence.sessions).toContainEqual(
+        expect.objectContaining({
+          harness: "test.fixture",
+          promptFingerprint: expect.any(String),
+          calls: [{ type: "view", toolCallId: "a", detail: "file" }],
+        }),
+      );
+      expect(
+        packet.evidence.sessionEvidence.inspectionEvidence
+          .map((x) => x.content)
+          .sort(),
+      ).toEqual(["fixture read", "old read"]);
       expect(packet.evidence.codeReview.details).toBeNull();
       expect(packet.evidence.codeReview.changedFiles).toEqual([]);
 

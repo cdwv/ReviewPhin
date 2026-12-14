@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { summarizeAttemptUsage } from "../src/harness/copilot/run-metrics.js";
 import { HarnessRunLog } from "../src/harness/run-log.js";
 
 describe("HarnessRunLog", () => {
@@ -11,6 +12,7 @@ describe("HarnessRunLog", () => {
     const logDir = await mkdtemp(join(tmpdir(), "reviewphin-logs-"));
 
     const runLog = new HarnessRunLog({
+      harness: "github.copilot-sdk",
       logDir,
       prompt: "Return JSON only.",
       model: "gpt-5.4",
@@ -39,28 +41,20 @@ describe("HarnessRunLog", () => {
       },
     });
     runLog.setResponse({
-      id: "event_2",
-      parentId: "event_1",
-      timestamp: new Date().toISOString(),
-      type: "assistant.message",
-      data: {
-        content:
-          '{"overview":{"summary":"ok","overallSeverity":"low"},"findings":[],"priorDispositions":[]}',
-        messageId: "message_1",
-        requestId: "req_123",
-      },
-    } as never);
+      content:
+        '{"overview":{"summary":"ok","overallSeverity":"low"},"findings":[],"priorDispositions":[]}',
+      messageId: "message_1",
+      requestId: "req_123",
+    });
     runLog.appendStructuredOutputAttempt({
       attempt: 1,
       correctionAttempt: 0,
       durationMs: 125,
       response: {
-        data: {
-          content: '{"overview":null}',
-          messageId: "message_1",
-          requestId: "req_123",
-        },
-      } as never,
+        content: '{"overview":null}',
+        messageId: "message_1",
+        requestId: "req_123",
+      },
       parseError: {
         reason: "schema-mismatch",
         message: "Response did not match the schema",
@@ -72,7 +66,7 @@ describe("HarnessRunLog", () => {
           },
         ],
       },
-      events: [
+      modelUsage: summarizeAttemptUsage([
         {
           type: "assistant.usage",
           data: {
@@ -81,9 +75,10 @@ describe("HarnessRunLog", () => {
             outputTokens: 20,
             duration: 120,
             cost: 1,
+            copilotUsage: { totalNanoAiu: 150 },
           },
-        } as never,
-      ],
+        },
+      ]),
     });
     runLog.setError(
       new Error("Timeout after 60000ms waiting for session.idle"),
@@ -93,6 +88,7 @@ describe("HarnessRunLog", () => {
     const written = JSON.parse(await readFile(logPath, "utf8"));
 
     expect(logPath).toBe(join(logDir, "session.json"));
+    expect(written.harness).toBe("github.copilot-sdk");
     expect(written.sessionId).toBe("session_123");
     expect(written.metadata.interactionRunId).toBe("run_123");
     expect(written.prompt).toBe("Return JSON only.");
@@ -113,11 +109,15 @@ describe("HarnessRunLog", () => {
             model: "gpt-5.4",
             inputTokens: 100,
             outputTokens: 20,
-            premiumRequestCost: 1,
+            usageUnit: "github.copilot.nano-ai-unit",
+            usageAmount: 150,
           }),
         ],
       }),
     ]);
+    expect(
+      written.structuredOutputAttempts[0].modelUsage[0],
+    ).not.toHaveProperty("premiumRequestCost");
     expect(written.error.message).toContain("Timeout after 60000ms");
   });
 });

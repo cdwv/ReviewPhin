@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -320,6 +320,7 @@ async function setup(
     return storage.stores.interactionJobs.get(jobId);
   };
   return {
+    root,
     storage,
     worker,
     jobId,
@@ -352,6 +353,26 @@ describe("collected request execution with real SQLite", () => {
       );
     },
   );
+  it("keeps the query out of interaction history and application logs", async () => {
+    const test = await setup();
+    const base = "https://gateway.example/v1";
+    await test.storage.upsertModelProfile({
+      name: "custom",
+      providerBaseUrl: base + "?route=internal-value",
+      reviewModel: "fixture",
+      isDefault: true,
+    });
+    expect((await test.process(1))?.status).toBe("completed");
+    const [run] = await listAll(test.storage.stores.interactionRuns);
+    expect(run?.providerBaseUrl).toBe(base);
+    const log = await readFile(
+      join(test.root, "logs", run!.id, "app.ndjson"),
+      "utf8",
+    );
+    expect(log).toContain(base);
+    expect(log).not.toContain("internal-value");
+  });
+
   it("retries failed model classification without running review, memory, or replies", async () => {
     const test = await setup();
     test.route.mockRejectedValueOnce(new Error("Routing models unavailable"));
@@ -406,6 +427,33 @@ describe("collected request execution with real SQLite", () => {
     expect(test.published).toEqual([1, 2]);
   });
 
+  it.each([true, false])(
+    "refuses a checkpoint from another harness before publishing again (marked=%s)",
+    async (marked) => {
+      const test = await setup({ failReplyOnce: true });
+      await test.process(1);
+      const [run] = await listAll(test.storage.stores.interactionRuns);
+      const checkpoint = JSON.parse(run!.repliesJson!);
+      expect(checkpoint.harness).toBe("copilot");
+      await test.storage.stores.interactionRuns.replace({
+        ...run!,
+        provider: "other-provider",
+        repliesJson: JSON.stringify({
+          ...checkpoint,
+          harness: marked ? "other" : undefined,
+        }),
+      });
+      const result = await test.process(2);
+      expect(result?.status).toBe("failed");
+      expect(result?.lastError).toContain("different harness");
+      expect(test.published).toEqual([1]);
+      expect(test.route).toHaveBeenCalledOnce();
+      expect(await listAll(test.storage.stores.interactionRuns)).toHaveLength(
+        1,
+      );
+    },
+  );
+
   it.each([1, 2])(
     "resumes checkpoint v%s without repeating completed work",
     async (version) => {
@@ -422,6 +470,7 @@ describe("collected request execution with real SQLite", () => {
           repliesJson: JSON.stringify({
             ...checkpoint,
             version: 1,
+            harness: undefined,
             routing: {
               ...checkpoint.routing,
               decisions: checkpoint.routing.decisions.map((d) => ({

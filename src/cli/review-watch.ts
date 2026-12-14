@@ -2,6 +2,7 @@ import { open } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
+import { providerUrlForDisplay } from "../harness/provider-url.js";
 import type {
   InteractionJobRecord,
   InteractionJobStatus,
@@ -161,9 +162,8 @@ export async function watchReviewJob(input: {
     codeReviewId: input.codeReviewId ?? null,
     timestamp: output.now().toISOString(),
   });
-  renderer.refresh();
-
   try {
+    renderer.refresh();
     for (;;) {
       throwIfAborted(input.signal);
       const state = await loadReviewWatchState(input.storage, input.jobId);
@@ -176,8 +176,10 @@ export async function watchReviewJob(input: {
         });
         previousJobStatus = state.job.status;
       }
-      if (state.run?.id !== previousRunId) {
-        previousRunId = state.run?.id ?? null;
+      const runId = state.run?.id ?? null;
+      if (runId !== previousRunId) {
+        renderer.selectAttempt(state.attemptCount);
+        previousRunId = runId;
         previousRunStatus = null;
         tail = createLogTailState();
       }
@@ -221,7 +223,6 @@ export async function watchReviewJob(input: {
           summary,
           timestamp: output.now().toISOString(),
         });
-        renderer.refresh();
         return summary;
       }
 
@@ -239,6 +240,7 @@ async function loadReviewWatchState(
 ): Promise<{
   job: InteractionJobRecord;
   run: InteractionRunRecord | null;
+  attemptCount: number;
 }> {
   const job = await storage.stores.interactionJobs.get(jobId);
   if (!job) {
@@ -251,7 +253,11 @@ async function loadReviewWatchState(
       { field: "id", direction: "desc" },
     ],
   });
-  return { job, run: selectReviewAttempt(job, runs) };
+  return {
+    job,
+    run: selectReviewAttempt(job, runs),
+    attemptCount: runs.length,
+  };
 }
 
 async function summarizeReviewWatchState(input: {
@@ -469,8 +475,8 @@ class ReviewWatchRenderer {
   private runStatus: InteractionRunStatus | null = null;
   private liveLogsAvailable = false;
   private summary: ReviewWatchSummary | null = null;
-  private hasPainted = false;
-  private cursorHidden = false;
+  private attemptCount = 0;
+  private watching = false;
 
   public constructor(
     private readonly output: CliOutput,
@@ -498,7 +504,21 @@ class ReviewWatchRenderer {
     if (this.output.mode !== "pretty" || !this.output.stdoutIsTTY) {
       return;
     }
+    if (!this.watching) {
+      this.watching = true;
+      // A saved cursor position becomes stale after scrolling or terminal reflow.
+      this.output.stdout.write("\u001B[?1049h\u001B[?25l");
+      this.output.stdout.on("resize", this.repaint);
+    }
     this.repaint();
+  }
+
+  public selectAttempt(attemptCount: number): void {
+    this.attemptCount = attemptCount;
+    this.runId = null;
+    this.runStatus = null;
+    this.activities.length = 0;
+    this.liveLogsAvailable = false;
   }
 
   public setLiveLogsAvailable(available: boolean): void {
@@ -506,11 +526,12 @@ class ReviewWatchRenderer {
   }
 
   public close(): void {
-    if (!this.cursorHidden) {
-      return;
-    }
-    this.output.stdout.write("\u001B[?25h");
-    this.cursorHidden = false;
+    if (!this.watching) return;
+    this.watching = false;
+    this.output.stdout.off("resize", this.repaint);
+    this.output.stdout.write("\u001B[?1049l\u001B[?25h");
+    // Leave one final result in normal scrollback after restoring the shell.
+    if (this.summary) this.output.write(this.dashboard().join("\n"));
   }
 
   private apply(event: ReviewWatchEvent): void {
@@ -532,19 +553,16 @@ class ReviewWatchRenderer {
     }
   }
 
-  private repaint(): void {
-    if (!this.cursorHidden) {
-      this.output.stdout.write("\u001B[?25l");
-      this.cursorHidden = true;
-    }
-    if (this.hasPainted) {
-      this.output.stdout.write("\u001B[u");
-      this.output.stdout.write("\u001B[J");
-    } else {
-      this.output.stdout.write("\u001B[s");
-    }
+  private readonly repaint = (): void => {
+    this.output.stdout.write(
+      "\u001B[H\u001B[2J" + this.dashboard().join("\r\n"),
+    );
+  };
+
+  private dashboard(): string[] {
     const elapsed = Math.max(0, this.output.now().valueOf() - this.startedAt);
-    const lines = formatReviewDashboard({
+    return formatReviewDashboard({
+      attemptCount: this.attemptCount,
       output: this.output,
       identity: this.identity,
       jobStatus: this.jobStatus,
@@ -555,8 +573,6 @@ class ReviewWatchRenderer {
       liveLogsAvailable: this.liveLogsAvailable,
       elapsed,
     });
-    this.output.stdout.write(`${lines.join("\n")}\n`);
-    this.hasPainted = true;
   }
 }
 
@@ -598,8 +614,11 @@ function formatReviewDashboard(input: {
   summary: ReviewWatchSummary | null;
   liveLogsAvailable: boolean;
   elapsed: number;
+  attemptCount: number;
 }): string[] {
-  const width = input.output.columns;
+  const { columns: width, rows } = input.output.terminalSize;
+  // Reserve the bottom row for the newline following the final result.
+  const height = Math.max(1, rows - 1);
   const box = dashboardBox(input.output.unicode);
   const contentWidth = dashboardContentWidth(box, width);
   const overallStatus = input.summary?.jobStatus ?? input.jobStatus;
@@ -609,12 +628,10 @@ function formatReviewDashboard(input: {
         ? "—"
         : "-"
       : String(input.summary.findingCount);
-  const activityRows = formatDashboardActivities(
-    input.activities,
-    input.summary,
-    contentWidth,
-    input.output.unicode,
-  );
+  const note = dashboardStatusNote(input);
+  const elapsed = formatDuration(input.elapsed);
+  const attempt =
+    input.attemptCount > 1 ? " (attempt " + input.attemptCount + ")" : "";
   const activityStatus =
     input.liveLogsAvailable || input.summary?.liveLogsAvailable
       ? "Live"
@@ -629,7 +646,7 @@ function formatReviewDashboard(input: {
     },
     {
       label: "Elapsed",
-      value: formatDuration(input.elapsed),
+      value: elapsed,
       valueStyle: "strong",
     },
     {
@@ -639,7 +656,9 @@ function formatReviewDashboard(input: {
     },
     {
       label: "Run",
-      value: input.runStatus ? statusLabel(input.runStatus) : "Waiting",
+      value: input.runStatus
+        ? statusLabel(input.runStatus) + attempt
+        : "Waiting",
       valueStyle: input.runStatus ? statusStyle(input.runStatus) : "muted",
     },
     {
@@ -679,14 +698,39 @@ function formatReviewDashboard(input: {
     },
   ];
 
-  return [
+  const header = [
     dashboardRule(input.output, box, width, "top", "REVIEW WATCH"),
     ...dashboardGridLines(input.output, box, width, statusFields),
-    dashboardFieldLine(input.output, box, width, dashboardStatusNote(input)),
-    dashboardRule(input.output, box, width, "section", "IDENTITY"),
-    ...identityFields.map((field) =>
-      dashboardFieldLine(input.output, box, width, field),
-    ),
+    dashboardFieldLine(input.output, box, width, note),
+  ];
+  // Allow one line each for the activity heading and bottom border.
+  const available = height - header.length - 2;
+  if (width < 20 || available < 1) {
+    return [
+      statusLabel(overallStatus) + " " + elapsed + attempt,
+      sanitizeDashboardText(note.value),
+    ]
+      .slice(0, height)
+      .map((line) => fitDashboardText(line, width, input.output.unicode));
+  }
+  // Hide the identity section before dropping the newest activity.
+  if (available > identityFields.length + 1) {
+    header.push(
+      dashboardRule(input.output, box, width, "section", "IDENTITY"),
+      ...identityFields.map((field) =>
+        dashboardFieldLine(input.output, box, width, field),
+      ),
+    );
+  }
+  const activityRows = formatDashboardActivities(
+    input.activities,
+    input.summary,
+    contentWidth,
+    input.output.unicode,
+    height - header.length - 2,
+  );
+  return [
+    ...header,
     dashboardRule(input.output, box, width, "section", "LATEST ACTIVITY"),
     ...activityRows.map((segments) =>
       dashboardLine(input.output, box, width, segments),
@@ -700,6 +744,7 @@ function formatDashboardActivities(
   summary: ReviewWatchSummary | null,
   contentWidth: number,
   unicode: boolean,
+  rowLimit: number,
 ): DashboardSegment[][] {
   if (activities.length === 0) {
     const message =
@@ -710,15 +755,26 @@ function formatDashboardActivities(
           : "Waiting for live review activity…";
     return [[{ text: message, style: "muted" }]];
   }
-  return activities.flatMap((event) =>
-    formatDashboardActivity(event, contentWidth, unicode),
-  );
+  const rows: DashboardSegment[][] = [];
+  for (const event of activities.toReversed()) {
+    const lines = formatDashboardActivity(
+      event,
+      contentWidth,
+      unicode,
+      rowLimit,
+    );
+    if (rows.length && rows.length + lines.length > rowLimit) break;
+    rows.unshift(...lines);
+    if (rows.length === rowLimit) break;
+  }
+  return rows;
 }
 
 function formatDashboardActivity(
   event: Extract<ReviewWatchEvent, { type: "activity" }>,
   contentWidth: number,
   unicode: boolean,
+  rowLimit: number,
 ): DashboardSegment[][] {
   const level = event.level.toUpperCase();
   const details = formatSafeDetails(event.data);
@@ -753,7 +809,7 @@ function formatDashboardActivity(
     }${details ? ` — ${details}` : ""}`,
   ).trim();
   const messageWidth = Math.max(1, contentWidth - prefixWidth);
-  const wrapped = wrapDashboardText(message, messageWidth);
+  const wrapped = wrapDashboardText(message, messageWidth, rowLimit, unicode);
   return wrapped.map((line, index) =>
     index === 0
       ? [...prefix, { text: line }]
@@ -1016,13 +1072,21 @@ function fitDashboardText(
   return `${result}${ellipsis}`;
 }
 
-function wrapDashboardText(value: string, maximumWidth: number): string[] {
-  let remaining = sanitizeDashboardText(value).trim();
+function wrapDashboardText(
+  remaining: string,
+  maximumWidth: number,
+  rowLimit: number,
+  unicode: boolean,
+): string[] {
   if (remaining.length === 0) {
     return [""];
   }
   const lines: string[] = [];
   while (terminalTextWidth(remaining) > maximumWidth) {
+    if (lines.length === rowLimit - 1) {
+      lines.push(fitDashboardText(remaining, maximumWidth, unicode));
+      return lines;
+    }
     const characters = [...remaining];
     let usedWidth = 0;
     let splitIndex = 0;
@@ -1249,7 +1313,11 @@ function projectSafeActivityData(
       .slice(0, 4)
       .map(([key, value]) => [
         key,
-        isSensitiveActivityDataKey(key) ? "[redacted]" : value,
+        isSensitiveActivityDataKey(key)
+          ? "[redacted]"
+          : key === "providerBaseUrl" && typeof value === "string"
+            ? providerUrlForDisplay(value)
+            : value,
       ]),
   ) as Record<string, string | number | boolean | null>;
   return Object.keys(projected).length === 0 ? undefined : projected;

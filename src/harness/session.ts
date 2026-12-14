@@ -1,18 +1,17 @@
 import { join } from "node:path";
 
-import {
-  CopilotClient,
-  type AssistantMessageEvent,
-  type ModelInfo,
-  type PermissionHandler,
-  type CopilotSession,
-  type SessionEvent,
-} from "@github/copilot-sdk";
 import type { Logger } from "pino";
 
 import { ProjectMemoryConsolidator } from "../memory/consolidator.js";
 import { ProjectMemoryService } from "../memory/service.js";
 import { createId } from "../utils/ids.js";
+import { providerUrlRedactor, redactProviderError } from "./provider-url.js";
+import {
+  withHarnessTimeout,
+  SETUP_TIMEOUT_MS,
+  CLEANUP_TIMEOUT_MS,
+} from "./deadlines.js";
+import type { HarnessAdapter, HarnessSession } from "./adapter.js";
 import {
   attachmentRequiresVision,
   prepareImageAttachmentsForModel,
@@ -22,9 +21,10 @@ import {
   summarizeHarnessParseError,
 } from "./response-format.js";
 import { resolveHarnessSubagents, resolveHarnessTools } from "./registry.js";
+import { requireHarness } from "./selection.js";
+import { summarizeSessionMetrics } from "./run-metrics.js";
 import { HarnessRunLog } from "./run-log.js";
 import { loadRepositoryCustomizations } from "./repository-customizations.js";
-import { COPILOT_HARNESS, summarizeHarnessRunLog } from "./run-metrics.js";
 import type {
   HarnessRunAttachment,
   HarnessRunParseError,
@@ -33,7 +33,6 @@ import type {
 } from "./types.js";
 
 const STRUCTURED_OUTPUT_CORRECTION_LIMIT = 2;
-
 export class HarnessStructuredOutputError extends Error {
   public readonly lastParseError: HarnessRunParseError;
 
@@ -52,9 +51,7 @@ interface HarnessSessionRuntimeOptions {
   runLogDir: string;
   timeoutMs: number;
   maxPromptMemoryChars: number;
-  sdkLogLevel?:
-    "none" | "error" | "warning" | "info" | "debug" | "all" | undefined;
-  cliPath?: string | undefined;
+  adapters: readonly HarnessAdapter[];
 }
 
 export class HarnessSessionRuntime {
@@ -62,8 +59,7 @@ export class HarnessSessionRuntime {
   private readonly runLogDir: string;
   private readonly timeoutMs: number;
   private readonly maxPromptMemoryChars: number;
-  private readonly sdkLogLevel: HarnessSessionRuntimeOptions["sdkLogLevel"];
-  private readonly cliPath: string | undefined;
+  private readonly adapters: readonly HarnessAdapter[];
   private readonly memoryConsolidator: ProjectMemoryConsolidator;
 
   public constructor(options: HarnessSessionRuntimeOptions) {
@@ -71,26 +67,45 @@ export class HarnessSessionRuntime {
     this.runLogDir = options.runLogDir;
     this.timeoutMs = options.timeoutMs;
     this.maxPromptMemoryChars = options.maxPromptMemoryChars;
-    this.sdkLogLevel = options.sdkLogLevel;
-    this.cliPath = options.cliPath;
+    this.adapters = options.adapters;
     this.memoryConsolidator = new ProjectMemoryConsolidator({
       runSession: async (spec) => this.run(spec),
     });
   }
 
-  public async run<TParsed = unknown>(
-    spec: HarnessRunSpec<TParsed>,
-  ): Promise<HarnessRunResult<TParsed>> {
-    const client = new CopilotClient({
-      ...(!spec.modelConfig.provider && spec.modelConfig.authToken
-        ? { gitHubToken: spec.modelConfig.authToken }
-        : {}),
-      ...(this.sdkLogLevel ? { logLevel: this.sdkLogLevel } : {}),
-      ...(this.cliPath ? { cliPath: this.cliPath } : {}),
-    });
+  public providerNameFor(config: HarnessRunSpec["modelConfig"]): string {
+    return this.getAdapter(config).providerName;
+  }
 
+  private getAdapter(config: HarnessRunSpec["modelConfig"]): HarnessAdapter {
+    return requireHarness(
+      this.adapters,
+      config.harness,
+      config.modelProfileName,
+    );
+  }
+
+  public async run<TParsed = unknown>(
+    request: HarnessRunSpec<TParsed>,
+  ): Promise<HarnessRunResult<TParsed>> {
+    const adapter = this.getAdapter(request.modelConfig);
+    const { nativeSubagents, repositoryTools } = adapter.capabilities;
+    const roles = nativeSubagents
+      ? []
+      : resolveHarnessSubagents(request.subagents, request.tools);
+    const spec = roles.length
+      ? {
+          ...request,
+          prompt: [...roles.map((role) => role.prompt), request.prompt].join(
+            "\n\n",
+          ),
+        }
+      : request;
+    const redact = providerUrlRedactor(spec.modelConfig.providerBaseUrl);
     const runLog = new HarnessRunLog({
-      logDir: resolveLogDir(this.runLogDir, spec),
+      redact,
+      harness: adapter.metricsName,
+      logDir: resolveLogDir(this.runLogDir, adapter.logDirectoryName, spec),
       prompt: spec.prompt,
       model: spec.model,
       reasoningEffort: spec.reasoningEffort,
@@ -98,18 +113,9 @@ export class HarnessSessionRuntime {
       metadata: spec.metadata,
     });
 
-    const permissionHandler: PermissionHandler = (request) => {
-      if (request.kind === "read" || request.kind === "custom-tool") {
-        return { kind: "approve-once" };
-      }
-
-      return { kind: "user-not-available" };
-    };
-
     const memoryService = this.resolveMemoryService(spec);
 
     let caughtError: unknown = null;
-    const events: SessionEvent[] = [];
     let harnessSessionKey: string | null = null;
 
     try {
@@ -117,7 +123,8 @@ export class HarnessSessionRuntime {
         spec.workingDirectory,
       );
       const skillDirectories = customizations?.skillDirectories ?? [];
-      const hasSkills = skillDirectories.length > 0;
+      const hasSkills =
+        skillDirectories.length > 0 && repositoryTools.includes("skill");
       if (customizations) {
         runLog.setRepositoryCustomizations(customizations);
         this.logger.info(
@@ -128,166 +135,63 @@ export class HarnessSessionRuntime {
           "Configured ReviewPhin repository customizations",
         );
       }
-      await client.start();
-      const { registeredTools, availableTools, enabledToolIds } =
-        resolveHarnessTools(hasSkills ? [...spec.tools, "skill"] : spec.tools, {
+      const tools = resolveHarnessTools(
+        hasSkills ? [...spec.tools, "skill"] : spec.tools,
+        {
+          repositoryTools,
           memoryService,
           gitReadonly: spec.gitReadonly,
-        });
-
-      const session = await client.createSession({
-        onPermissionRequest: permissionHandler,
-        // The bundled CLI loads modular rules from extra directories, but not
-        // their AGENTS.md. Append only that file; preserve native shared rules.
-        ...(customizations?.instructions
-          ? {
-              systemMessage: {
-                mode: "append" as const,
-                content: `Repository review guidance from .reviewphin/AGENTS.md (alongside shared repository instructions and learned project memory):\n\n${customizations.instructions}`,
-              },
-            }
-          : {}),
-        ...(customizations?.instructionDirectories.length
-          ? { instructionDirectories: customizations.instructionDirectories }
-          : {}),
-        ...(hasSkills
-          ? {
-              skillDirectories,
-              enableSkills: true,
-            }
-          : {}),
-        ...(spec.workingDirectory
-          ? { workingDirectory: spec.workingDirectory }
-          : {}),
-        ...(spec.model ? { model: spec.model } : {}),
-        ...(spec.reasoningEffort
-          ? { reasoningEffort: spec.reasoningEffort }
-          : {}),
-        ...(spec.modelConfig.provider
-          ? { provider: spec.modelConfig.provider }
-          : {}),
-        ...(spec.modelConfig.provider || spec.tools.length === 0
-          ? { enableConfigDiscovery: false }
-          : {}),
-        tools: registeredTools,
-        availableTools,
-        customAgents: resolveHarnessSubagents(spec.subagents, enabledToolIds),
-        ...(spec.agent ? { agent: spec.agent } : {}),
-      });
-      harnessSessionKey = session.sessionId;
-      runLog.setSessionId(session.sessionId);
-
-      const unsubscribe = session.on((event: SessionEvent) => {
-        events.push(event);
-        runLog.appendEvent(event);
-      });
-
-      try {
-        const preparedInput = await this.preparePromptInput(
-          client,
-          session,
-          spec,
-        );
-        const timeoutMs = spec.timeoutMs ?? this.timeoutMs;
-        const deadline = spec.overallTimeoutMs
-          ? Date.now() + spec.overallTimeoutMs
-          : null;
-        const maximumAttempts = spec.responseFormat
-          ? STRUCTURED_OUTPUT_CORRECTION_LIMIT + 1
-          : 1;
-        let prompt = preparedInput.prompt;
-
-        for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
-          if (deadline !== null && Date.now() >= deadline)
-            throw new Error("Harness session deadline exceeded");
-          const eventStartIndex = events.length;
-          const startedAt = Date.now();
-          const response: AssistantMessageEvent | undefined =
-            await session.sendAndWait(
-              {
-                prompt,
-                ...(attempt === 1 &&
-                preparedInput.attachments &&
-                preparedInput.attachments.length > 0
-                  ? { attachments: preparedInput.attachments }
-                  : {}),
-              },
-              deadline === null
-                ? timeoutMs
-                : Math.max(1, Math.min(timeoutMs, deadline - Date.now())),
-            );
-          runLog.setResponse(response);
-          const structuredResponse = parseHarnessStructuredResponse(
-            response?.data.content,
-            spec.responseFormat,
-          );
-
-          if (!spec.responseFormat) {
-            return {
-              response,
-              events,
-            };
-          }
-
-          runLog.appendStructuredOutputAttempt({
-            attempt,
-            correctionAttempt: attempt - 1,
-            durationMs: Date.now() - startedAt,
-            response,
-            parseError: structuredResponse.parseError,
-            events: events.slice(eventStartIndex),
+        },
+      );
+      const session = await withHarnessTimeout(
+        "setup",
+        SETUP_TIMEOUT_MS,
+        async (signal) => {
+          const opened = await adapter.openSession({
+            signal,
+            spec: {
+              modelConfig: spec.modelConfig,
+              workingDirectory: spec.workingDirectory,
+              model: spec.model,
+              reasoningEffort: spec.reasoningEffort,
+            },
+            roles: nativeSubagents
+              ? resolveHarnessSubagents(spec.subagents, tools.enabledToolIds)
+              : [],
+            agent: nativeSubagents ? spec.agent : undefined,
+            ...tools,
+            customizations: customizations ?? null,
+            logger: this.logger,
+            onEvent(event) {
+              if (!signal.aborted) runLog.appendEvent(event);
+            },
           });
-
-          if (structuredResponse.parsed !== undefined) {
-            return {
-              response,
-              events,
-              parsed: structuredResponse.parsed,
-            };
-          }
-
-          const parseError = structuredResponse.parseError;
-          if (!parseError) {
-            throw new Error(
-              "Harness structured output validation returned no result",
-            );
-          }
-          if (attempt === maximumAttempts) {
-            throw new HarnessStructuredOutputError(parseError);
-          }
-
-          prompt = buildStructuredOutputCorrectionPrompt(parseError, attempt);
-        }
-
-        throw new Error(
-          "Harness structured output recovery ended unexpectedly",
-        );
+          // Adapters may finish after cancellation, even if they ignore the signal.
+          if (signal.aborted) await this.closeSession(opened, redact);
+          return opened;
+        },
+      );
+      harnessSessionKey = session.sessionKey;
+      runLog.setSessionId(session.sessionKey);
+      try {
+        return await this.sendPrompt(session, spec, adapter, runLog);
       } finally {
-        unsubscribe();
-        await session.disconnect();
+        await this.closeSession(session, redact);
       }
     } catch (error) {
-      caughtError = error;
-      runLog.setError(error);
-      throw error;
+      caughtError = redactProviderError(error, redact);
+      runLog.setError(caughtError);
+      throw caughtError;
     } finally {
       if (harnessSessionKey && spec.logging?.onMetrics) {
         try {
-          await spec.logging.onMetrics({
-            harness: COPILOT_HARNESS,
-            harnessSessionKey,
-            sessionType: spec.logging.sessionKind?.trim() || "unknown",
-            metrics: summarizeHarnessRunLog(
-              {
-                prompt: spec.prompt,
-                events,
-                metadata: { requestedModel: spec.model ?? null },
-              },
-              {
-                includeLegacyPremiumRequestCost: !spec.modelConfig.provider,
-              },
+          await spec.logging.onMetrics(
+            summarizeSessionMetrics(
+              adapter,
+              harnessSessionKey,
+              runLog.metricsInput,
             ),
-          });
+          );
         } catch (metricsError) {
           this.logger.warn(
             {
@@ -299,14 +203,118 @@ export class HarnessSessionRuntime {
           );
         }
       }
+      if (adapter.summarizeEvidence) {
+        try {
+          runLog.setEvidence(
+            adapter.summarizeEvidence(runLog.metricsInput.events),
+          );
+        } catch (err) {
+          this.logger.warn({ err }, "Could not summarize harness evidence");
+        }
+      }
       const logPath = await flushRunLog(runLog, this.logger);
       if (caughtError) {
         this.logger.error(
-          { err: caughtError, copilotLogPath: logPath },
+          { err: caughtError, harnessLogPath: logPath },
           "harness session failed",
         );
       }
-      await client.stop();
+    }
+  }
+
+  private async sendPrompt<TParsed>(
+    session: HarnessSession,
+    spec: HarnessRunSpec<TParsed>,
+    adapter: HarnessAdapter,
+    runLog: HarnessRunLog,
+  ): Promise<HarnessRunResult<TParsed>> {
+    const { events } = runLog.metricsInput;
+    const preparedInput = await this.preparePromptInput(
+      session,
+      spec,
+      adapter.displayName,
+    );
+    const timeoutMs = spec.timeoutMs ?? this.timeoutMs;
+    const deadline = spec.overallTimeoutMs
+      ? Date.now() + spec.overallTimeoutMs
+      : null;
+    const maximumAttempts = spec.responseFormat
+      ? STRUCTURED_OUTPUT_CORRECTION_LIMIT + 1
+      : 1;
+    let prompt = preparedInput.prompt;
+
+    for (let attempt = 1; attempt <= maximumAttempts; attempt += 1) {
+      const startedAt = Date.now();
+      const deadlineAt = Math.min(startedAt + timeoutMs, deadline ?? Infinity);
+      if (startedAt >= deadlineAt)
+        throw new Error("Harness session deadline exceeded");
+      const eventStartIndex = events.length;
+      const response = await withHarnessTimeout(
+        "session",
+        deadlineAt - startedAt,
+        () =>
+          session.send({
+            prompt,
+            deadlineAt,
+            ...(attempt === 1 && preparedInput.attachments?.length
+              ? { attachments: preparedInput.attachments }
+              : {}),
+          }),
+      );
+      runLog.setResponse(response);
+      if (!spec.responseFormat) return { response, events };
+
+      const structuredResponse = parseHarnessStructuredResponse(
+        response?.content,
+        spec.responseFormat,
+      );
+      runLog.appendStructuredOutputAttempt({
+        attempt,
+        correctionAttempt: attempt - 1,
+        durationMs: Date.now() - startedAt,
+        response,
+        parseError: structuredResponse.parseError,
+        modelUsage:
+          adapter.summarizeAttemptUsage?.(events.slice(eventStartIndex)) ?? [],
+      });
+
+      if (structuredResponse.parsed !== undefined) {
+        return {
+          response,
+          events,
+          parsed: structuredResponse.parsed,
+        };
+      }
+
+      const parseError = structuredResponse.parseError;
+      if (!parseError) {
+        throw new Error(
+          "Harness structured output validation returned no result",
+        );
+      }
+      if (attempt === maximumAttempts) {
+        throw new HarnessStructuredOutputError(parseError);
+      }
+
+      prompt = buildStructuredOutputCorrectionPrompt(parseError, attempt);
+    }
+
+    throw new Error("Harness structured output recovery ended unexpectedly");
+  }
+
+  private async closeSession(
+    session: HarnessSession,
+    redact: ReturnType<typeof providerUrlRedactor>,
+  ) {
+    try {
+      await withHarnessTimeout("cleanup", CLEANUP_TIMEOUT_MS, (signal) =>
+        session.close(signal),
+      );
+    } catch (err) {
+      this.logger.warn(
+        { err: redactProviderError(err, redact) },
+        "Failed to close harness session",
+      );
     }
   }
 
@@ -315,9 +323,9 @@ export class HarnessSessionRuntime {
   }
 
   private async preparePromptInput(
-    client: CopilotClient,
-    session: CopilotSession,
+    session: HarnessSession,
     spec: HarnessRunSpec,
+    displayName: string,
   ): Promise<{
     prompt: string;
     attachments: HarnessRunSpec["attachments"];
@@ -344,44 +352,22 @@ export class HarnessSessionRuntime {
       attachmentRequiresVision(attachment),
     );
 
-    const selectedModelId =
-      spec.model ?? (await this.resolveCurrentSessionModelId(session));
-
-    if (!selectedModelId) {
-      return {
-        prompt: spec.prompt,
-        attachments: spec.attachments,
-      };
-    }
-
-    let models: ModelInfo[];
-    try {
-      models = await client.listModels();
-    } catch {
-      return {
-        prompt: spec.prompt,
-        attachments: spec.attachments,
-      };
-    }
-
-    const selectedModel = models.find((model) => model.id === selectedModelId);
-    if (!selectedModel) {
-      return {
-        prompt: spec.prompt,
-        attachments: spec.attachments,
-      };
-    }
-
-    if (!selectedModel.capabilities.supports.vision) {
+    const vision = await withHarnessTimeout(
+      "vision discovery",
+      SETUP_TIMEOUT_MS,
+      () => session.getVisionSupport(spec.model),
+    );
+    if (!vision) return { prompt: spec.prompt, attachments: spec.attachments };
+    const selectedModelId = vision.model;
+    if (!vision.supported) {
       return this.omitVisionAttachments(spec, omittedImageAttachments, {
         model: selectedModelId,
-        promptReason: `The selected model "${selectedModelId}" does not support vision in Copilot SDK.`,
-        logMessage:
-          "selected model does not support vision in Copilot SDK; continuing without image attachments",
+        promptReason: `The selected model "${selectedModelId}" does not support vision in ${vision.source}.`,
+        logMessage: `selected model does not support vision in ${vision.source}; continuing without image attachments`,
       });
     }
 
-    const visionLimits = selectedModel.capabilities.limits.vision;
+    const visionLimits = vision.limits;
     if (!visionLimits) {
       return {
         prompt: spec.prompt,
@@ -404,7 +390,7 @@ export class HarnessSessionRuntime {
           modelProfileName: spec.modelConfig.modelProfileName,
           attachments: prepared.processed,
         },
-        "image attachments processed to fit Copilot model limits",
+        `image attachments processed to fit ${displayName} model limits`,
       );
     }
 
@@ -419,7 +405,7 @@ export class HarnessSessionRuntime {
           modelProfileName: spec.modelConfig.modelProfileName,
           attachmentCount: prepared.omitted.length,
         },
-        "image attachments could not be prepared for Copilot model limits; continuing with partial image context",
+        `image attachments could not be prepared for ${displayName} model limits; continuing with partial image context`,
       );
       return {
         prompt: appendVisionUnavailableNote(spec.prompt, {
@@ -462,17 +448,6 @@ export class HarnessSessionRuntime {
       logging: spec.logging,
       maxPromptMemoryChars: this.maxPromptMemoryChars,
     });
-  }
-
-  private async resolveCurrentSessionModelId(
-    session: CopilotSession,
-  ): Promise<string | null> {
-    try {
-      const currentModel = await session.rpc.model.getCurrent();
-      return currentModel.modelId ?? null;
-    } catch {
-      return null;
-    }
   }
 
   private omitVisionAttachments(
@@ -535,12 +510,20 @@ function buildStructuredOutputCorrectionPrompt(
   ].join("\n");
 }
 
-function resolveLogDir(baseLogDir: string, spec: HarnessRunSpec): string {
+function resolveLogDir(
+  baseLogDir: string,
+  directory: string,
+  spec: HarnessRunSpec,
+): string {
   const pathSegments =
     spec.logging?.pathSegments && spec.logging.pathSegments.length > 0
       ? spec.logging.pathSegments
-      : ["copilot", createId("session")];
-  return join(spec.logging?.runDirectory ?? baseLogDir, ...pathSegments);
+      : [createId("session")];
+  return join(
+    spec.logging?.runDirectory ?? baseLogDir,
+    directory,
+    ...pathSegments,
+  );
 }
 
 async function flushRunLog(
@@ -551,8 +534,8 @@ async function flushRunLog(
     return await runLog.flush();
   } catch (error) {
     logger.warn(
-      { err: error, copilotLogPath: runLog.path },
-      "failed to write Copilot run log",
+      { err: error, harnessLogPath: runLog.path },
+      "failed to write harness run log",
     );
     return null;
   }

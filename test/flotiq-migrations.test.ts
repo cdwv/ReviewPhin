@@ -1,3 +1,5 @@
+import ensureV009CtdsExist from "../src/storage/adapters/flotiq/migrations/v009.js";
+import { Flotiq } from "@flotiq/flotiq-api-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "pino";
 
@@ -7,6 +9,7 @@ import ensureV002CtdsExist, {
 import ensureV003CtdsExist, {
   V003_CTDS,
 } from "../src/storage/adapters/flotiq/migrations/v003.js";
+import ensureV008CtdsExist from "../src/storage/adapters/flotiq/migrations/v008.js";
 import ensureV006CtdsExist from "../src/storage/adapters/flotiq/migrations/v006.js";
 
 type FieldMeta = {
@@ -349,6 +352,96 @@ describe("Flotiq v006 session metrics migration", () => {
       if (field === "premiumRequests") continue;
       expect(finalFieldMeta?.[field]?.helpText, field).toBe(meta.helpText);
     }
+  });
+});
+
+describe("Flotiq v008 model profile migration", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("resumes a failed page, keeps existing pins, and leaves completed batches alone", async () => {
+    let ctd = {
+      ...structuredClone(
+        V002_CTDS.find((item) => item.name === "model_profile")!,
+      ),
+      id: "profile-ctd",
+    };
+    const originalOrder = [...ctd.metaDefinition.order];
+    const data = Array.from({ length: 103 }, (_, i) => ({
+      id: String(i).padStart(3, "0"),
+      name: "profile-" + i,
+      authToken: "fixture",
+      internal: { createdAt: "original" },
+      harness: i === 102 ? "already-set" : i === 101 ? "" : undefined,
+    }));
+    let fail = true;
+    const batchUpdate = vi.fn(async (batch: typeof data) => {
+      if (batch.length < 100 && fail) {
+        fail = false;
+        return { batch_error_count: 1 };
+      }
+      for (const profile of batch) {
+        expect(profile).not.toHaveProperty("internal");
+        expect(profile.authToken).toBe("fixture");
+        Object.assign(data[Number(profile.id)]!, profile);
+      }
+      return { batch_error_count: 0 };
+    });
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        const { pathname, searchParams } = new URL(String(url));
+        if (pathname === "/api/v1/content/model_profile") {
+          // Check the actual SDK request on every page, including retries.
+          expect(searchParams.get("order_by")).toBe("id");
+          expect(searchParams.get("order_direction")).toBe("asc");
+          const page = Number(searchParams.get("page"));
+          const limit = Number(searchParams.get("limit"));
+          return Response.json({
+            data: data.slice((page - 1) * limit, page * limit),
+            total_pages: Math.ceil(data.length / limit),
+          });
+        }
+        if (pathname === "/api/v1/content/model_profile/batch") {
+          return Response.json(
+            await batchUpdate(JSON.parse(String(init?.body))),
+          );
+        }
+        expect(pathname).toBe("/api/v1/internal/contenttype/model_profile");
+        if (init?.method === "PUT") ctd = JSON.parse(String(init.body));
+        return Response.json(ctd);
+      });
+    const client = new Flotiq({ apiKey: "fixture" });
+    await expect(ensureV008CtdsExist("fixture", client)).rejects.toThrow(
+      "backfill failed",
+    );
+    await ensureV008CtdsExist("fixture", client);
+    await ensureV008CtdsExist("fixture", client);
+    expect(batchUpdate.mock.calls.map(([batch]) => batch.length)).toEqual([
+      100, 2, 2,
+    ]);
+    expect(data.slice(0, 102).every((p) => p.harness === "copilot")).toBe(true);
+    expect(data[102]?.harness).toBe("already-set");
+    expect(ctd.metaDefinition.order).toEqual([...originalOrder, "harness"]);
+    expect(
+      ctd.schemaDefinition.allOf.find((part) => part.properties)?.properties,
+    ).toHaveProperty("harness.type", "string");
+    expect(
+      fetch.mock.calls.filter(([, init]) => init?.method === "PUT"),
+    ).toHaveLength(1);
+    await ensureV009CtdsExist("fixture");
+    await ensureV009CtdsExist("fixture");
+    expect(ctd.metaDefinition.order).toEqual([
+      ...originalOrder,
+      "harness",
+      "harnessConfigJson",
+    ]);
+    expect(
+      ctd.schemaDefinition.allOf.find((part) => part.properties)?.properties,
+    ).toHaveProperty("harnessConfigJson.type", "string");
+    expect(
+      fetch.mock.calls.filter(([, init]) => init?.method === "PUT"),
+    ).toHaveLength(2);
+    expect(batchUpdate).toHaveBeenCalledTimes(3);
   });
 });
 

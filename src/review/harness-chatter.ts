@@ -89,7 +89,7 @@ export class HarnessChatterRunner {
         interactionJobId: context.logging?.interactionJobId ?? null,
         tenantId: context.logging?.tenantId ?? runtime.tenant.id,
         runDirectory: context.logging?.runDirectory,
-        pathSegments: ["copilot", "chatter", context.phase],
+        pathSegments: ["chatter", context.phase],
         sessionKind: context.phase === "memory" ? "memory" : "reply",
         onMetrics: context.logging?.onMetrics,
       },
@@ -115,13 +115,13 @@ export class HarnessChatterRunner {
         looksLike: isChatterBatchResultLike,
       },
     });
-    if (!response.response?.data.content) {
-      throw new Error("Copilot chatter session returned no content");
+    if (!response.response?.content) {
+      throw new Error("Harness chatter session returned no content");
     }
     if (!response.parsed) {
       throw new Error(
         response.parseError?.message ??
-          "Copilot chatter session returned invalid structured output",
+          "Harness chatter session returned invalid structured output",
       );
     }
 

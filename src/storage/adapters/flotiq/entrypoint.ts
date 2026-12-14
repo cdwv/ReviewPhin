@@ -1,3 +1,4 @@
+import ensureV009CtdsExist from "./migrations/v009.js";
 import { Flotiq } from "@flotiq/flotiq-api-sdk";
 import type {
   CodeReviewSnapshotHydrated,
@@ -77,8 +78,9 @@ import ensureV002CtdsExist from "./migrations/v002.js";
 import ensureV003CtdsExist from "./migrations/v003.js";
 import ensureV004CtdsExist from "./migrations/v004.js";
 import ensureV005CtdsExist from "./migrations/v005.js";
-import ensureV007CtdsExist from "./migrations/v007.js";
 import ensureV006CtdsExist from "./migrations/v006.js";
+import ensureV007CtdsExist from "./migrations/v007.js";
+import ensureV008CtdsExist from "./migrations/v008.js";
 import { createFlotiqEntityStore } from "./store.js";
 import { createSingleWorkerInteractionJobStore } from "../single-worker-interaction-job-store.js";
 import type { Logger } from "pino";
@@ -141,7 +143,7 @@ export function createStorageProvider(
       return "flotiq";
     },
     getSupportedStorageContract() {
-      return "storage-v007";
+      return "storage-v009";
     },
     async open() {
       // Flotiq is accessed over HTTP, so there is no persistent connection.
@@ -180,6 +182,17 @@ export function createStorageProvider(
           ensureV007CtdsExist(
             parsedEnv.FLOTIQ_API_KEY,
             flotiqClient,
+            logger?.child({ component: "migrations" }),
+          ),
+        v008: () =>
+          ensureV008CtdsExist(
+            parsedEnv.FLOTIQ_API_KEY,
+            flotiqClient,
+            logger?.child({ component: "migrations" }),
+          ),
+        v009: () =>
+          ensureV009CtdsExist(
+            parsedEnv.FLOTIQ_API_KEY,
             logger?.child({ component: "migrations" }),
           ),
       };
@@ -275,6 +288,8 @@ function createStores(flotiqClient: Flotiq, logger?: Logger): StorageStores {
     toRecord: mapModelProfileRecord,
     toRemote: mapModelProfileEntity,
     emptyStringNullFields: [
+      "harness",
+      "harnessConfigJson",
       "providerBaseUrl",
       "providerType",
       "wireApi",
@@ -490,6 +505,8 @@ function createStores(flotiqClient: Flotiq, logger?: Logger): StorageStores {
 function mapModelProfileRecord(entity: ModelProfile): ModelProfileRecord {
   return {
     name: readString(entity, "name") ?? readString(entity, "id") ?? "",
+    harness: readNullableString(entity, "harness"),
+    harnessConfigJson: readNullableString(entity, "harnessConfigJson"),
     providerBaseUrl: readNullableString(entity, "providerBaseUrl"),
     providerType: readNullableProviderType(entity, "providerType"),
     wireApi: readNullableWireApi(entity, "wireApi"),
@@ -521,6 +538,8 @@ function mapModelProfileEntity(
   return {
     id: entity.name,
     name: entity.name,
+    harness: entity.harness,
+    harnessConfigJson: entity.harnessConfigJson,
     providerBaseUrl: entity.providerBaseUrl,
     providerType: entity.providerType,
     wireApi: entity.wireApi,

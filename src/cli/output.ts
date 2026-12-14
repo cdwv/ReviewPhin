@@ -91,14 +91,22 @@ export class CliOutput {
     this.now = dependencies.now ?? (() => new Date());
   }
 
+  public get terminalSize() {
+    const stream = this.stdout as NodeJS.WritableStream & {
+      readonly columns?: number;
+      readonly rows?: number;
+    };
+    return {
+      columns: Math.max(
+        1,
+        this.columnOverride ?? stream.columns ?? process.stdout.columns ?? 100,
+      ),
+      rows: Math.max(1, stream.rows ?? process.stdout.rows ?? 24),
+    };
+  }
+
   public get columns(): number {
-    const streamColumns = (
-      this.stdout as NodeJS.WritableStream & { readonly columns?: number }
-    ).columns;
-    return Math.max(
-      20,
-      this.columnOverride ?? streamColumns ?? process.stdout.columns ?? 100,
-    );
+    return Math.max(20, this.terminalSize.columns);
   }
 
   public write(text: string): void {

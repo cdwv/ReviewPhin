@@ -7,9 +7,11 @@ const {
   ensureV004CtdsExistMock,
   ensureV005CtdsExistMock,
   ensureV007CtdsExistMock,
+  ensureV008CtdsExistMock,
   ensureV006CtdsExistMock,
   listMigrationsMock,
   createMigrationMock,
+  patchModelProfileMock,
   patchMetricsMock,
 } = vi.hoisted(() => ({
   ensureV002CtdsExistMock: vi.fn(),
@@ -17,9 +19,11 @@ const {
   ensureV004CtdsExistMock: vi.fn(),
   ensureV005CtdsExistMock: vi.fn(),
   ensureV007CtdsExistMock: vi.fn(),
+  ensureV008CtdsExistMock: vi.fn(),
   ensureV006CtdsExistMock: vi.fn(),
   listMigrationsMock: vi.fn(),
   createMigrationMock: vi.fn(),
+  patchModelProfileMock: vi.fn(),
   patchMetricsMock: vi.fn(),
 }));
 
@@ -31,6 +35,7 @@ vi.mock("@flotiq/flotiq-api-sdk", () => ({
           list: listMigrationsMock,
           create: createMigrationMock,
         },
+        model_profile: { patch: patchModelProfileMock },
         interaction_run_metrics: {
           patch: patchMetricsMock,
         },
@@ -62,7 +67,13 @@ vi.mock("../src/storage/adapters/flotiq/migrations/v006.js", () => ({
 vi.mock("../src/storage/adapters/flotiq/migrations/v007.js", () => ({
   default: ensureV007CtdsExistMock,
 }));
+vi.mock("../src/storage/adapters/flotiq/migrations/v008.js", () => ({
+  default: ensureV008CtdsExistMock,
+}));
 
+vi.mock("../src/storage/adapters/flotiq/migrations/v009.js", () => ({
+  default: vi.fn(),
+}));
 import { createStorageProvider } from "../src/storage/adapters/flotiq/entrypoint.js";
 
 describe("Flotiq storage provider logging", () => {
@@ -72,9 +83,11 @@ describe("Flotiq storage provider logging", () => {
     ensureV004CtdsExistMock.mockReset();
     ensureV005CtdsExistMock.mockReset();
     ensureV007CtdsExistMock.mockReset();
+    ensureV008CtdsExistMock.mockReset();
     ensureV006CtdsExistMock.mockReset();
     listMigrationsMock.mockReset();
     createMigrationMock.mockReset();
+    patchModelProfileMock.mockReset();
     patchMetricsMock.mockReset();
   });
 
@@ -112,6 +125,7 @@ describe("Flotiq storage provider logging", () => {
       expect(createMigrationMock).toHaveBeenCalledWith({ name: "v004" });
       expect(createMigrationMock).toHaveBeenCalledWith({ name: "v005" });
       expect(createMigrationMock).toHaveBeenCalledWith({ name: "v006" });
+      expect(createMigrationMock).toHaveBeenCalledWith({ name: "v008" });
       expect(logger.info).toHaveBeenCalledWith(
         { migrationId: "v002" },
         "Applied Flotiq migration.",
@@ -133,7 +147,45 @@ describe("Flotiq storage provider logging", () => {
     });
 
     await expect(provider.prepare()).resolves.toMatchObject({
-      appliedMigrationIds: ["v002", "v003", "v004", "v005", "v006", "v007"],
+      appliedMigrationIds: [
+        "v002",
+        "v003",
+        "v004",
+        "v005",
+        "v006",
+        "v007",
+        "v008",
+        "v009",
+      ],
+    });
+  });
+
+  it("records v008 only after a successful backfill and skips it on restart", async () => {
+    const previous = ["v002", "v003", "v004", "v005", "v006", "v007"].map(
+      (name) => ({ name }),
+    );
+    listMigrationsMock.mockResolvedValue({ data: previous });
+    const provider = createStorageProvider({
+      env: { FLOTIQ_API_KEY: "fixture" },
+    });
+    ensureV008CtdsExistMock.mockRejectedValueOnce(new Error("interrupted"));
+    await expect(provider.prepare()).rejects.toThrow("interrupted");
+    expect(createMigrationMock).not.toHaveBeenCalled();
+    await provider.prepare();
+    expect(createMigrationMock).toHaveBeenCalledWith({ name: "v008" });
+    listMigrationsMock.mockResolvedValue({
+      data: [...previous, { name: "v008" }, { name: "v009" }],
+    });
+    await provider.prepare();
+    expect(ensureV008CtdsExistMock).toHaveBeenCalledTimes(2);
+    expect(createMigrationMock).toHaveBeenCalledTimes(2);
+    await provider.createStores().modelProfiles.patch({
+      id: "profile",
+      value: { harness: null, harnessConfigJson: null },
+    });
+    expect(patchModelProfileMock).toHaveBeenCalledWith("profile", {
+      harness: "",
+      harnessConfigJson: "",
     });
   });
 

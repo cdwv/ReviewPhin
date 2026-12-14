@@ -41,10 +41,6 @@ export class InteractionRunArtifacts {
     return join(this.rootDir, this.interactionRunId);
   }
 
-  public get copilotDirectory(): string {
-    return join(this.runDirectory, "copilot");
-  }
-
   public get appLogPath(): string {
     return join(this.runDirectory, "app.ndjson");
   }
@@ -54,7 +50,7 @@ export class InteractionRunArtifacts {
   }
 
   public async initialize(): Promise<void> {
-    await mkdir(this.copilotDirectory, { recursive: true });
+    await mkdir(this.runDirectory, { recursive: true });
   }
 
   public async appendAppLog(entry: AppLogEntry): Promise<void> {

@@ -1,4 +1,4 @@
-export const CURRENT_STORAGE_CONTRACT_REVISION = "storage-v007";
+export const CURRENT_STORAGE_CONTRACT_REVISION = "storage-v009";
 
 export type {
   StorageContractRevisionId,

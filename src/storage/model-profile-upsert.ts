@@ -1,89 +1,64 @@
+import {
+  resolveHarnessSettings,
+  type ProfileUpdate,
+} from "../harness/profile.js";
+import {
+  defaultHarnessCatalog,
+  requireHarness,
+  type HarnessCatalog,
+} from "../harness/selection.js";
 import type {
   ModelProfileRecord,
-  ModelReasoningEffort,
   UpsertModelProfileInput,
 } from "./contract/index.js";
 
-export interface ResolvedModelProfileUpsertInput {
-  readonly name: string;
-  readonly providerBaseUrl: string | null;
-  readonly providerType: "openai" | "azure" | "anthropic" | null;
-  readonly wireApi: "completions" | "responses" | null;
-  readonly authToken: string | null;
-  readonly reviewModel: string | null;
-  readonly textGenerationModel: string | null;
-  readonly reviewReasoningEffort: ModelReasoningEffort | null;
-  readonly textGenerationReasoningEffort: ModelReasoningEffort | null;
-  readonly routingModel: string | null;
-  readonly routingReasoningEffort: ModelReasoningEffort | null;
-  readonly isDefault: boolean;
-}
+export type ResolvedModelProfileUpsertInput = Readonly<
+  Omit<ModelProfileRecord, "createdAt" | "updatedAt">
+>;
 
 export function resolveModelProfileUpsertInput(
   existing: ModelProfileRecord | null,
-  input: UpsertModelProfileInput,
+  input: ProfileUpdate,
+  catalog: HarnessCatalog = defaultHarnessCatalog,
 ): ResolvedModelProfileUpsertInput {
-  const providerBaseUrl = resolveDefined(
-    input.providerBaseUrl,
-    existing?.providerBaseUrl ?? null,
-  );
-  let providerType = resolveDefined(
-    input.providerType,
-    existing?.providerType ?? null,
-  );
+  const resolved = mergeModelProfileInput(existing, input);
+  const id = resolved.harness ?? catalog.defaultHarness;
+  const adapter = requireHarness(catalog.adapters, id, resolved.name);
 
-  if (providerBaseUrl === null && input.providerType === undefined) {
-    providerType = null;
-  }
-
-  const resolved = {
-    name: input.name,
-    providerBaseUrl,
-    providerType,
-    wireApi: resolveDefined(input.wireApi, existing?.wireApi ?? null),
-    authToken: resolveDefined(input.authToken, existing?.authToken ?? null),
-    reviewModel: resolveDefined(
-      input.reviewModel,
-      existing?.reviewModel ?? null,
-    ),
-    textGenerationModel: resolveDefined(
-      input.textGenerationModel,
-      existing?.textGenerationModel ?? null,
-    ),
-    reviewReasoningEffort: resolveDefined(
-      input.reviewReasoningEffort,
-      existing?.reviewReasoningEffort ?? null,
-    ),
-    textGenerationReasoningEffort: resolveDefined(
-      input.textGenerationReasoningEffort,
-      existing?.textGenerationReasoningEffort ?? null,
-    ),
-    routingModel: resolveDefined(
-      input.routingModel,
-      existing?.routingModel ?? null,
-    ),
-    routingReasoningEffort: resolveDefined(
-      input.routingReasoningEffort,
-      existing?.routingReasoningEffort ?? null,
-    ),
-    isDefault: resolveDefined(input.isDefault, existing?.isDefault ?? false),
+  return {
+    ...resolved,
+    ...resolveHarnessSettings(existing, resolved, input, adapter),
   };
-
-  if (!resolved.providerBaseUrl && resolved.providerType) {
-    throw new Error("provider type requires --base-url");
-  }
-
-  if (!resolved.providerBaseUrl && resolved.wireApi) {
-    throw new Error("wire api requires --base-url");
-  }
-
-  if (resolved.providerBaseUrl && !resolved.reviewModel) {
-    throw new Error("custom providers require --review-model");
-  }
-
-  return resolved;
 }
 
-function resolveDefined<T>(value: T | undefined, fallback: T): T {
-  return value === undefined ? fallback : value;
+// Raw adapter writes also copy profiles during storage migrations. Preserve their
+// stored harness IDs independently of the server performing the copy.
+export function mergeModelProfileInput(
+  existing: ModelProfileRecord | null,
+  input: UpsertModelProfileInput,
+): ResolvedModelProfileUpsertInput {
+  // Omitted fields inherit the saved value. An explicit null clears the field.
+  function value<K extends keyof UpsertModelProfileInput>(key: K) {
+    return input[key] === undefined ? (existing?.[key] ?? null) : input[key];
+  }
+  const providerBaseUrl = value("providerBaseUrl");
+  return {
+    name: input.name,
+    harnessConfigJson: value("harnessConfigJson"),
+    harness: value("harness"),
+    providerBaseUrl,
+    providerType:
+      providerBaseUrl === null && input.providerType === undefined
+        ? null
+        : value("providerType"),
+    wireApi: value("wireApi"),
+    authToken: value("authToken"),
+    reviewModel: value("reviewModel"),
+    textGenerationModel: value("textGenerationModel"),
+    reviewReasoningEffort: value("reviewReasoningEffort"),
+    textGenerationReasoningEffort: value("textGenerationReasoningEffort"),
+    routingModel: value("routingModel"),
+    routingReasoningEffort: value("routingReasoningEffort"),
+    isDefault: value("isDefault") ?? false,
+  };
 }

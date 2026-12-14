@@ -1,3 +1,4 @@
+import { providerUrlForDisplay } from "../harness/provider-url.js";
 import {
   batchCheckpointSchema,
   replyPublicationMarker,
@@ -34,7 +35,12 @@ import type {
 import type { HarnessChatterRunnerFactory } from "../review/harness-chatter.js";
 import { projectActiveReviewFindings } from "../review/active-findings.js";
 import { buildManualReviewPlan } from "../review/interaction-plan.js";
+import {
+  toStoredSessionMetrics,
+  type SessionMetricsContext,
+} from "../harness/run-metrics.js";
 import type { HarnessSessionMetricsEnvelope } from "../harness/types.js";
+import type { HarnessCatalog } from "../harness/selection.js";
 import {
   ModelProfileConfigurationError,
   resolveReviewProviderConfig,
@@ -80,6 +86,7 @@ interface ReviewRuntimeFactoryInput {
 
 interface ReviewWorkerOptions {
   debounceMs?: number | undefined;
+  harnessCatalog?: HarnessCatalog;
   interactionRouter: Pick<InteractionRouter, "route">;
   storage: StorageHelpers;
   tenantRegistry: TenantRegistry;
@@ -99,6 +106,7 @@ interface ReviewWorkerOptions {
 
 export class ReviewWorker {
   private readonly debounceMs: number;
+  private readonly harnessCatalog: HarnessCatalog | undefined;
   private readonly interactionRouter: Pick<InteractionRouter, "route">;
   private readonly storage: StorageHelpers;
   private readonly tenantRegistry: TenantRegistry;
@@ -118,6 +126,7 @@ export class ReviewWorker {
 
   public constructor(options: ReviewWorkerOptions) {
     this.debounceMs = options.debounceMs ?? 15000;
+    this.harnessCatalog = options.harnessCatalog;
     this.interactionRouter = options.interactionRouter;
     this.storage = options.storage;
     this.tenantRegistry = options.tenantRegistry;
@@ -344,6 +353,7 @@ export class ReviewWorker {
     context.assertOwned();
 
     let checkpoint: BatchCheckpoint | null = null;
+    let checkpointProvider: string | null = null;
     let interactionRunId: string | null = null;
     let runArtifacts: InteractionRunArtifacts | null = null;
     const workspacesToCleanup: PlatformMaterializedWorkspace[] = [];
@@ -370,6 +380,7 @@ export class ReviewWorker {
           order: [{ field: "startedAt", direction: "desc" }],
         });
         const saved = attempts.find((attempt) => attempt.repliesJson !== null);
+        checkpointProvider = saved?.provider ?? null;
         if (saved?.repliesJson)
           checkpoint = batchCheckpointSchema.parse(
             JSON.parse(saved.repliesJson),
@@ -426,6 +437,7 @@ export class ReviewWorker {
       }
 
       const resolvedProviderConfig = await resolveReviewProviderConfig({
+        catalog: this.harnessCatalog,
         storage: this.storage,
         tenant,
         codeReview: routingContext.summaryContext.codeReview,
@@ -433,17 +445,33 @@ export class ReviewWorker {
       const reviewProvider = this.reviewProviderFactory.createProvider(
         resolvedProviderConfig,
       );
+      // Legacy checkpoints only have the provider persisted on their run.
+      // Refuse the retry before creating a run or copying publication state.
+      if (checkpoint) {
+        if (
+          checkpoint.harness
+            ? checkpoint.harness !== resolvedProviderConfig.harness
+            : checkpointProvider !== reviewProvider.name
+        )
+          throw new ModelProfileConfigurationError(
+            "Cannot resume this batch with a different harness. Restore the original harness before retrying.",
+          );
+        checkpoint.harness = resolvedProviderConfig.harness;
+      }
       const chatterRunner = this.chatterRunnerFactory.createRunner(
         resolvedProviderConfig,
       );
       context.assertOwned();
+      const providerBaseUrl = providerUrlForDisplay(
+        resolvedProviderConfig.providerBaseUrl,
+      );
       const interactionRun = await scoped.createInteractionRun({
         interactionJobId: job.id,
         tenantId: tenant.id,
         provider: reviewProvider.name,
         model: resolvedProviderConfig.reviewModel,
         modelProfileName: resolvedProviderConfig.modelProfileName,
-        providerBaseUrl: resolvedProviderConfig.providerBaseUrl,
+        providerBaseUrl,
         providerType: resolvedProviderConfig.providerType,
         textGenerationModel: resolvedProviderConfig.textGenerationModel,
         reviewReasoningEffort: resolvedProviderConfig.reviewReasoningEffort,
@@ -507,9 +535,11 @@ export class ReviewWorker {
         codeReviewId: job.codeReviewId,
         modelProfileName: resolvedProviderConfig.modelProfileName,
         selectionSource: resolvedProviderConfig.selectionSource,
+        harness: resolvedProviderConfig.harness,
+        harnessSource: resolvedProviderConfig.harnessSource,
         reviewModel: resolvedProviderConfig.reviewModel,
         textGenerationModel: resolvedProviderConfig.textGenerationModel,
-        providerBaseUrl: resolvedProviderConfig.providerBaseUrl,
+        providerBaseUrl,
         providerType: resolvedProviderConfig.providerType,
       });
 
@@ -668,6 +698,7 @@ export class ReviewWorker {
           );
         checkpoint ??= {
           version: 2,
+          harness: resolvedProviderConfig.harness,
           headSha: job.headSha,
           requestIds: requests.map((r) => r.id),
           routing,
@@ -1507,49 +1538,14 @@ export class ReviewWorker {
   private createMetricsSink(
     jobStore: StorageHelpers["stores"]["interactionJobs"],
     context: JobClaimContext,
-    input: {
-      interactionRunId: string;
-      triggerKind: string | null;
-      promptMode: string | null;
-      promptContextChangedFiles: number;
-      promptContextPriorDiscussions: number;
-      promptContextComments: number;
-    },
+    input: SessionMetricsContext,
   ): (envelope: HarnessSessionMetricsEnvelope) => Promise<void> {
     return async (envelope) => {
-      const metrics = envelope.metrics;
       const saved = await jobStore.upsertInteractionRunMetricsForClaim({
         jobId: context.jobId,
         claimToken: context.claimToken,
         interactionRunId: input.interactionRunId,
-        metrics: {
-          interactionRunId: input.interactionRunId,
-          harness: envelope.harness,
-          harnessSessionKey: envelope.harnessSessionKey,
-          sessionType: envelope.sessionType,
-          triggerKind: input.triggerKind,
-          promptMode: input.promptMode,
-          promptChars: metrics.promptChars,
-          promptContextChangedFiles: input.promptContextChangedFiles,
-          promptContextPriorDiscussions: input.promptContextPriorDiscussions,
-          promptContextComments: input.promptContextComments,
-          assistantTurns: metrics.assistantTurns,
-          assistantCalls: metrics.assistantCalls,
-          toolExecutions: metrics.toolExecutions,
-          viewToolCalls: metrics.viewToolCalls,
-          globToolCalls: metrics.globToolCalls,
-          inputTokens: metrics.inputTokens,
-          outputTokens: metrics.outputTokens,
-          cacheReadTokens: metrics.cacheReadTokens,
-          cacheWriteTokens: metrics.cacheWriteTokens,
-          reasoningTokens: metrics.reasoningTokens,
-          apiDurationMs: metrics.apiDurationMs,
-          usageUnit: metrics.usageUnit,
-          usageAmount: metrics.usageAmount,
-          usageByModelJson: JSON.stringify(metrics.usageByModel),
-          repeatedViewReads: metrics.repeatedViewReads,
-          repeatedViewPathsJson: JSON.stringify(metrics.repeatedViewPaths),
-        },
+        metrics: toStoredSessionMetrics(envelope, input),
       });
       if (!saved) {
         throw new LeaseLostError();

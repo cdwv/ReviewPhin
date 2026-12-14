@@ -1,5 +1,3 @@
-import { defineTool } from "@github/copilot-sdk";
-
 import type { ProjectMemoryService } from "../memory/service.js";
 import { projectMemoryToolInputSchema } from "../memory/types.js";
 import { renderPrompt } from "../prompts/instruction-renderer.js";
@@ -8,27 +6,35 @@ import {
   gitReadonlyParameters,
   type GitReadonlyExecutionContext,
 } from "./git-readonly.js";
-import type { HarnessSubagentId, HarnessToolId } from "./types.js";
+import type {
+  HarnessSubagentId,
+  HarnessToolId,
+  RepositoryToolId,
+} from "./types.js";
+
+export interface HostTool {
+  name: HarnessToolId;
+  description: string;
+  parameters: Record<string, unknown>;
+  handler(args: unknown): Promise<string>;
+}
 
 export interface ResolvedHarnessTools {
-  registeredTools: ReturnType<typeof defineTool>[];
-  availableTools: string[];
+  hostTools: HostTool[];
   enabledToolIds: HarnessToolId[];
 }
 
 interface HarnessRegistryContext {
+  repositoryTools: readonly RepositoryToolId[];
   memoryService?: ProjectMemoryService | null | undefined;
   gitReadonly?: GitReadonlyExecutionContext | null | undefined;
 }
 
-const BUILTIN_READ_ONLY_TOOL_IDS: HarnessToolId[] = [
+const REVIEW_READ_ONLY_TOOL_IDS: HarnessToolId[] = [
   "glob",
   "rg",
   "view",
   "skill",
-];
-const REVIEW_READ_ONLY_TOOL_IDS: HarnessToolId[] = [
-  ...BUILTIN_READ_ONLY_TOOL_IDS,
   "git_readonly",
 ];
 
@@ -37,28 +43,24 @@ export function resolveHarnessTools(
   context: HarnessRegistryContext,
 ): ResolvedHarnessTools {
   const selectedToolIds = dedupePreservingOrder(toolIds);
-  const registeredTools: ReturnType<typeof defineTool>[] = [];
-  const availableTools: string[] = [];
+  const hostTools: HostTool[] = [];
   const enabledToolIds: HarnessToolId[] = [];
 
   for (const toolId of selectedToolIds) {
-    if (BUILTIN_READ_ONLY_TOOL_IDS.includes(toolId)) {
-      availableTools.push(toolId);
+    if (context.repositoryTools.some((id) => id === toolId)) {
       enabledToolIds.push(toolId);
       continue;
     }
 
     if (toolId === "git_readonly" && context.gitReadonly) {
       const gitReadonly = context.gitReadonly;
-      registeredTools.push(
-        defineTool("git_readonly", {
-          description:
-            "Inspect the prepared review repository with fixed read-only Git operations and trusted base/head revisions",
-          parameters: gitReadonlyParameters,
-          handler: async (args) => executeGitReadonly(args, gitReadonly),
-        }),
-      );
-      availableTools.push("git_readonly");
+      hostTools.push({
+        name: "git_readonly",
+        description:
+          "Inspect the prepared review repository with fixed read-only Git operations and trusted base/head revisions",
+        parameters: gitReadonlyParameters,
+        handler: async (args) => executeGitReadonly(args, gitReadonly),
+      });
       enabledToolIds.push("git_readonly");
       continue;
     }
@@ -67,71 +69,69 @@ export function resolveHarnessTools(
       continue;
     }
 
-    registeredTools.push(
-      defineTool("add_memory_entry", {
-        description:
-          "Persist durable project knowledge into the selected ReviewPhin project memory backend",
-        parameters: {
-          type: "object",
-          additionalProperties: false,
-          required: ["memory", "rationale"],
-          properties: {
-            memory: {
+    hostTools.push({
+      name: "add_memory_entry",
+      description:
+        "Persist durable project knowledge into the selected ReviewPhin project memory backend",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        required: ["memory", "rationale"],
+        properties: {
+          memory: {
+            type: "string",
+            description:
+              "One durable project fact, preference, convention, or team policy to remember",
+          },
+          rationale: {
+            type: "string",
+            description:
+              "Why this is long-term useful project memory instead of a one-off review detail",
+          },
+          supersedes: {
+            type: "array",
+            items: {
               type: "string",
-              description:
-                "One durable project fact, preference, convention, or team policy to remember",
             },
-            rationale: {
-              type: "string",
-              description:
-                "Why this is long-term useful project memory instead of a one-off review detail",
-            },
-            supersedes: {
-              type: "array",
-              items: {
-                type: "string",
-              },
-              description:
-                "Existing memory entries that should be replaced by the new memory",
-            },
+            description:
+              "Existing memory entries that should be replaced by the new memory",
           },
         },
-        handler: async (args) => {
-          const memoryService = context.memoryService;
-          if (!memoryService) {
-            throw new Error("Project memory service was not configured");
-          }
-          const input = projectMemoryToolInputSchema.parse(args);
-          const result = await memoryService.addEntry(input);
+      },
+      handler: async (args) => {
+        const memoryService = context.memoryService;
+        if (!memoryService) {
+          throw new Error("Project memory service was not configured");
+        }
+        const input = projectMemoryToolInputSchema.parse(args);
+        const result = await memoryService.addEntry(input);
 
-          return result.changed
-            ? `Project memory ${result.action}; it now contains ${result.memory.entries.length} entr${result.memory.entries.length === 1 ? "y" : "ies"}.`
-            : "Project memory already contained that knowledge, so no wiki update was needed.";
-        },
-      }),
-    );
-    availableTools.push("add_memory_entry");
+        return result.changed
+          ? `Project memory ${result.action}; it now contains ${result.memory.entries.length} entr${result.memory.entries.length === 1 ? "y" : "ies"}.`
+          : "Project memory already contained that knowledge, so no wiki update was needed.";
+      },
+    });
     enabledToolIds.push("add_memory_entry");
   }
 
   return {
-    registeredTools,
-    availableTools,
+    hostTools,
     enabledToolIds,
   };
+}
+
+export interface HarnessRole {
+  name: HarnessSubagentId;
+  displayName: string;
+  description: string;
+  tools: HarnessToolId[];
+  prompt: string;
 }
 
 export function resolveHarnessSubagents(
   subagentIds: HarnessSubagentId[],
   enabledToolIds: HarnessToolId[],
-): Array<{
-  name: HarnessSubagentId;
-  displayName: string;
-  description: string;
-  tools: string[];
-  prompt: string;
-  infer: true;
-}> {
+): HarnessRole[] {
   const enabledToolSet = new Set(enabledToolIds);
 
   return dedupePreservingOrder(subagentIds).map((subagentId) => {
@@ -142,7 +142,6 @@ export function resolveHarnessSubagents(
       description: definition.description,
       tools: definition.toolIds.filter((toolId) => enabledToolSet.has(toolId)),
       prompt: renderPrompt(definition.promptTemplateId, {}),
-      infer: true as const,
     };
   });
 }

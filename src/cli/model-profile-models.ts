@@ -1,9 +1,11 @@
-import type { AppConfig } from "../config.js";
+import { withHarnessTimeout, SETUP_TIMEOUT_MS } from "../harness/deadlines.js";
+import { resolveProfileModels } from "../review/model-profiles.js";
 import {
-  discoverAvailableModels,
-  type AvailableModel,
-  type ModelCatalogClientFactory,
-} from "../review/model-catalog.js";
+  resolveProfileHarness,
+  ModelProfileConfigurationError,
+  type HarnessCatalog,
+} from "../harness/selection.js";
+import type { AvailableModel, HarnessAdapter } from "../harness/adapter.js";
 import type { ModelProfileRecord } from "../storage/contract/index.js";
 import type { ResolvedModelProfileUpsertInput } from "../storage/model-profile-upsert.js";
 import { CliError, type CliOutput, formatTable } from "./output.js";
@@ -15,96 +17,134 @@ export interface ModelValidationResult {
   readonly missingModels: readonly string[];
 }
 
-interface ModelCatalogDependencies {
-  readonly output: CliOutput;
-  readonly clientFactory?: ModelCatalogClientFactory | undefined;
+async function discoverModels(
+  profile: ResolvedModelProfileUpsertInput | null,
+  catalog: HarnessCatalog<HarnessAdapter>,
+  authToken: string | null = profile?.authToken ?? null,
+) {
+  const { adapter, options } = resolveProfileHarness(profile, catalog);
+  if (adapter.profile.supportsDiscovery?.(options) === false)
+    return { adapter, status: "unsupported" as const };
+  try {
+    const models = await withHarnessTimeout(
+      "model discovery",
+      SETUP_TIMEOUT_MS,
+      (signal) => adapter.listModels({ signal, options, authToken }),
+    );
+    return { adapter, status: "available" as const, models };
+  } catch {
+    // Provider errors can contain credentials. Only expose the failure category.
+    return { adapter, status: "unavailable" as const };
+  }
 }
 
 export async function listAvailableModels(
   profile: ModelProfileRecord | null,
-  authToken: string | null,
-  config: AppConfig,
-  dependencies: ModelCatalogDependencies,
+  catalog: HarnessCatalog<HarnessAdapter>,
+  output: CliOutput,
+  authToken?: string | null,
 ): Promise<number> {
-  if (profile?.providerBaseUrl) {
+  const { status, adapter, models } = await discoverModels(
+    profile,
+    catalog,
+    authToken,
+  );
+  if (status !== "available") {
     throw new CliError(
       "model_catalog_unavailable",
-      `Model discovery is unavailable for custom-provider profile "${profile.name}".`,
-      { profileName: profile.name },
-    );
-  }
-
-  let models: AvailableModel[];
-  try {
-    models = await discoverAvailableModels(
-      catalogInput(config, authToken ?? profile?.authToken),
-      dependencies.clientFactory,
-    );
-  } catch {
-    throw new CliError(
-      "model_catalog_unavailable",
-      "The GitHub Copilot model catalog could not be loaded with the selected credentials.",
+      status === "unsupported"
+        ? `Model discovery is unavailable for ${profile ? `profile "${profile.name}"` : adapter.displayName}.`
+        : `The ${adapter.displayName} model catalog could not be loaded with the selected credentials.`,
       profile ? { profileName: profile.name } : undefined,
     );
   }
-
-  dependencies.output.result(
-    { source: "github-copilot", models },
+  output.result(
+    { source: adapter.catalogSource, models },
     {
-      pretty: formatAvailableModelsTable(models, dependencies.output),
+      pretty: formatAvailableModelsTable(models, output),
       plain: models.map(formatAvailableModelPlain).join("\n"),
     },
   );
   return 0;
 }
 
+export async function checkModelProfiles(
+  profiles: readonly ModelProfileRecord[],
+  catalog: HarnessCatalog<HarnessAdapter>,
+  output: CliOutput,
+): Promise<number> {
+  const results = [];
+  for (const profile of profiles) {
+    const name = profile.name;
+    const effectiveHarness = profile.harness ?? catalog.defaultHarness;
+    try {
+      const validation = await validateProfileModels(
+        profile,
+        false,
+        catalog,
+        output,
+      );
+      results.push({ name, effectiveHarness, ok: true, validation });
+    } catch (error) {
+      if (
+        !(error instanceof CliError) &&
+        !(error instanceof ModelProfileConfigurationError)
+      ) {
+        throw error;
+      }
+      results.push({ name, effectiveHarness, ok: false, error: error.message });
+    }
+  }
+  const lines =
+    results
+      .map(
+        (row) => `${row.name} (${row.effectiveHarness}): ${row.error ?? "OK"}`,
+      )
+      .join("\n") || "No model profiles configured.";
+  output.result(results, { pretty: lines, plain: lines });
+  return results.every((row) => row.ok) ? 0 : 1;
+}
+
 export async function validateProfileModels(
   profile: ResolvedModelProfileUpsertInput,
   ignoreMissingModel: boolean,
-  config: AppConfig,
-  dependencies: ModelCatalogDependencies,
+  catalog: HarnessCatalog<HarnessAdapter>,
+  output: CliOutput,
 ): Promise<ModelValidationResult> {
+  const resolved = resolveProfileModels(profile);
+  const selections = [
+    [resolved.reviewModel, resolved.reviewReasoningEffort],
+    [resolved.textGenerationModel, resolved.textGenerationReasoningEffort],
+    [resolved.routingModel, resolved.routingReasoningEffort],
+  ] as const;
   const checkedModels = [
-    profile.reviewModel,
-    profile.textGenerationModel,
-    profile.routingModel,
-  ]
-    .filter((model): model is string => model !== null)
-    .filter((model, index, models) => models.indexOf(model) === index)
-    .toSorted(compareStrings);
-
+    ...new Set(
+      selections.map(([model]) => model).filter((model) => model !== null),
+    ),
+  ].sort();
   if (checkedModels.length === 0) {
-    return {
-      status: "not_required",
-      checkedModels,
-      missingModels: [],
-    };
+    resolveProfileHarness(profile, catalog);
+    return { status: "not_required", checkedModels, missingModels: [] };
   }
-
-  if (profile.providerBaseUrl) {
+  const { models: availableModels } = await discoverModels(profile, catalog);
+  if (!availableModels) {
     return handleUnavailableModelValidation(
       profile.name,
       checkedModels,
       ignoreMissingModel,
-      dependencies.output,
+      output,
     );
   }
-
-  let availableModels: AvailableModel[];
-  try {
-    availableModels = await discoverAvailableModels(
-      catalogInput(config, profile.authToken),
-      dependencies.clientFactory,
-    );
-  } catch {
-    return handleUnavailableModelValidation(
-      profile.name,
-      checkedModels,
-      ignoreMissingModel,
-      dependencies.output,
-    );
+  for (const [model, effort] of selections) {
+    const supported = availableModels.find(
+      (entry) => entry.id === model,
+    )?.supportedReasoningEfforts;
+    if (effort && supported?.length && !supported.includes(effort))
+      throw new CliError(
+        "unsupported_reasoning_effort",
+        `Model "${model}" does not support reasoning effort "${effort}".`,
+      );
   }
-
   const availableIds = new Set(availableModels.map((model) => model.id));
   const missingModels = checkedModels.filter(
     (model) => !availableIds.has(model),
@@ -122,7 +162,7 @@ export async function validateProfileModels(
   }
 
   for (const model of missingModels) {
-    dependencies.output.diagnostic(
+    output.diagnostic(
       "warning",
       `Model "${model}" was not found, but --ignore-missing-model was provided, so this result was ignored.`,
     );
@@ -154,14 +194,6 @@ function handleUnavailableModelValidation(
     status: "ignored_unavailable",
     checkedModels,
     missingModels: [],
-  };
-}
-
-function catalogInput(config: AppConfig, authToken: string | null | undefined) {
-  return {
-    authToken,
-    cliPath: config.copilotCliPath,
-    logLevel: config.copilotSdkLogLevel,
   };
 }
 
@@ -200,8 +232,4 @@ function formatAvailableModelPlain(model: AvailableModel): string {
     model.defaultReasoningEffort ?? "",
     String(model.supportsVision),
   ].join("\t");
-}
-
-function compareStrings(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
 }

@@ -91,6 +91,7 @@ export class InteractionRouter {
     };
     const classify = async (
       selection: typeof selected,
+      fallback = false,
     ): Promise<InteractionRoutingResult> => {
       const result = await this.runtime.run({
         modelConfig: config,
@@ -107,7 +108,7 @@ export class InteractionRouter {
           interactionRunId: logging?.interactionRunId ?? null,
           interactionJobId: logging?.interactionJobId ?? null,
           tenantId: logging?.tenantId ?? null,
-          pathSegments: ["copilot", "routing"],
+          pathSegments: fallback ? ["routing", "fallback"] : ["routing"],
           sessionKind: "routing",
         },
         prompt: [
@@ -154,7 +155,7 @@ export class InteractionRouter {
       )
         throw error;
       return {
-        ...(await classify(chatter)),
+        ...(await classify(chatter, true)),
         source: "chatter",
         fallbackReason: error instanceof Error ? error.message : String(error),
       };

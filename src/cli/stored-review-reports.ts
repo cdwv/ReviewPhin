@@ -45,6 +45,9 @@ export interface StoredReviewReport {
   readonly codeReviewId: number;
   readonly interactionJobId: string;
   readonly interactionRunId: string;
+  readonly provider: string;
+  readonly model: string | null;
+  readonly modelProfileName: string | null;
   readonly headSha: string;
   readonly publicationMode: ReviewPublicationMode;
   readonly triggerType: ReviewTriggerKind | null;
@@ -137,6 +140,9 @@ export async function loadStoredReviewReports(
       codeReviewId: job.codeReviewId,
       interactionJobId: job.id,
       interactionRunId: run.id,
+      provider: run.provider,
+      model: run.model,
+      modelProfileName: run.modelProfileName,
       headSha: job.headSha,
       publicationMode: getReviewPublicationMode(job.triggerJson),
       triggerType: triggerTypeByRunId.get(run.id) ?? null,
@@ -164,6 +170,11 @@ export function formatStoredReviewReportsMarkdown(
         `- **Publication mode:** ${report.publicationMode}`,
         `- **Head SHA:** ${inlineCode(report.headSha)}`,
         `- **Interaction job:** ${inlineCode(report.interactionJobId)}`,
+        `- **Provider:** ${inlineCode(report.provider)}`,
+        ...(report.model ? [`- **Model:** ${inlineCode(report.model)}`] : []),
+        ...(report.modelProfileName
+          ? [`- **Model profile:** ${inlineCode(report.modelProfileName)}`]
+          : []),
         `- **Interaction run:** ${inlineCode(report.interactionRunId)}`,
         "",
         formatReviewReportMarkdown(report.result, {
@@ -192,6 +203,9 @@ export function toStoredReviewReportOutput(
     codeReviewId: report.codeReviewId,
     interactionJobId: report.interactionJobId,
     interactionRunId: report.interactionRunId,
+    provider: report.provider,
+    model: report.model,
+    modelProfileName: report.modelProfileName,
     headSha: report.headSha,
     publicationMode: report.publicationMode,
     triggerType: report.triggerType,

@@ -6,11 +6,9 @@ describe("ProjectMemoryConsolidator", () => {
   it("uses the shared harness path without task-specific tools or subagents", async () => {
     const runSession = vi.fn(async () => ({
       response: {
-        data: {
-          content: JSON.stringify({
-            entries: ["Use explicit return types."],
-          }),
-        },
+        content: JSON.stringify({
+          entries: ["Use explicit return types."],
+        }),
       },
       parsed: {
         entries: ["Use explicit return types."],
@@ -24,13 +22,15 @@ describe("ProjectMemoryConsolidator", () => {
     const result = await consolidator.coalesce({
       modelConfig: {
         modelProfileName: "default",
+        harness: "copilot",
+        harnessSource: "default",
         selectionSource: "default",
         reviewModel: "gpt-5.4",
         textGenerationModel: "gpt-5.4-mini",
         reviewReasoningEffort: null,
         textGenerationReasoningEffort: null,
         authToken: null,
-        provider: undefined,
+        wireApi: null,
         providerBaseUrl: null,
         providerType: null,
       },
@@ -58,17 +58,15 @@ describe("ProjectMemoryConsolidator", () => {
       string,
       unknown
     >;
-    expect(
-      Object.prototype.hasOwnProperty.call(spec, "reasoningEffort"),
-    ).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(spec, "reasoningEffort")).toBe(
+      false,
+    );
   });
 
   it("passes the text-generation reasoning effort into the consolidation session", async () => {
     const runSession = vi.fn(async () => ({
       response: {
-        data: {
-          content: JSON.stringify({ entries: ["Keep it terse."] }),
-        },
+        content: JSON.stringify({ entries: ["Keep it terse."] }),
       },
       parsed: { entries: ["Keep it terse."] },
       events: [],
@@ -80,13 +78,15 @@ describe("ProjectMemoryConsolidator", () => {
     await consolidator.coalesce({
       modelConfig: {
         modelProfileName: "default",
+        harness: "copilot",
+        harnessSource: "default",
         selectionSource: "default",
         reviewModel: "gpt-5.6",
         textGenerationModel: "gpt-5.6-mini",
         reviewReasoningEffort: "high",
         textGenerationReasoningEffort: "low",
         authToken: null,
-        provider: undefined,
+        wireApi: null,
         providerBaseUrl: null,
         providerType: null,
       },

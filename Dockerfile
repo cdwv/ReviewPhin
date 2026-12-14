@@ -42,7 +42,6 @@ ENV NODE_ENV=production \
   WORKSPACE_ROOT=./tmp/review-workspaces \
   MAX_JOB_RETRIES=3 \
   RETRY_BACKOFF_MS=5000 \
-  COPILOT_TIMEOUT_MS=180000 \
   COPILOT_CLI_PATH=/usr/local/bin/copilot
 
 RUN apt-get update \

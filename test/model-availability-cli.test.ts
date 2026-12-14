@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { CopilotClientOptions, ModelInfo } from "@github/copilot-sdk";
 import { describe, expect, it, vi } from "vitest";
 
+import { CopilotHarness } from "../src/harness/copilot/copilot-harness.js";
 import { runCli, runCliEntry, type CliDependencies } from "../src/cli.js";
 import { createStringWriter } from "../src/cli/output.js";
 import { openSqliteTestStorage } from "./helpers/storage.js";
@@ -39,7 +40,13 @@ function catalogDependencies(
     stop,
   }));
   return {
-    dependencies: { ...output, modelCatalogClientFactory: factory },
+    dependencies: {
+      ...output,
+      createHarnessCatalog: async () => ({
+        defaultHarness: "copilot",
+        adapters: [new CopilotHarness({}, factory)],
+      }),
+    },
     factory,
     start,
     listModels,
@@ -48,6 +55,133 @@ function catalogDependencies(
 }
 
 describe("model availability CLI", () => {
+  it("pins, retains and clears a harness and rejects unsupported selections before discovery", async () => {
+    const path = join(
+      await mkdtemp(join(tmpdir(), "harness-cli-")),
+      "test.sqlite",
+    );
+    let stdout = "";
+    const catalog = catalogDependencies([model("known")], {
+      stdout: createStringWriter((text) => (stdout += text)),
+    });
+    const run = (...args: string[]) => {
+      stdout = "";
+      return runCli(
+        [
+          "model-profile",
+          ...args,
+          "--sqlite-database-path",
+          path,
+          "--output",
+          "json",
+        ],
+        catalog.dependencies,
+      );
+    };
+    await run("add", "--name", "team", "--harness", "copilot");
+    await run("add", "--name", "team", "--auth-token", "private-value");
+    await run("list");
+    expect(JSON.parse(stdout)[0]).toMatchObject({
+      harness: "copilot",
+      effectiveHarness: "copilot",
+    });
+    await expect(
+      run("add", "--name", "team", "--harness", "copilot", "--clear-harness"),
+    ).rejects.toThrow("Cannot use --harness");
+    await expect(
+      run(
+        "add",
+        "--name",
+        "team",
+        "--harness",
+        "codex",
+        "--ignore-missing-model",
+      ),
+    ).rejects.toThrow(/team.*unknown harness.*codex/);
+    await run("add", "--name", "team", "--clear-harness");
+    await run("list");
+    expect(JSON.parse(stdout)[0]).toMatchObject({
+      harness: null,
+      effectiveHarness: "copilot",
+    });
+    await expect(
+      run(
+        "available-models",
+        "--model-profile",
+        "team",
+        "--harness",
+        "copilot",
+      ),
+    ).rejects.toThrow("Cannot use --model-profile and --harness");
+    await expect(run("available-models", "--harness", "codex")).rejects.toThrow(
+      "unknown harness",
+    );
+    expect(catalog.factory).not.toHaveBeenCalled();
+    await run(
+      "available-models",
+      "--harness",
+      "copilot",
+      "--auth-token",
+      "fixture",
+    );
+    expect(catalog.factory).toHaveBeenCalledWith(
+      expect.objectContaining({ gitHubToken: "fixture" }),
+    );
+  });
+
+  it("checks all profiles or one named profile and reports errors without credentials", async () => {
+    const path = join(
+      await mkdtemp(join(tmpdir(), "profile-check-")),
+      "test.sqlite",
+    );
+    const storage = await openSqliteTestStorage(path);
+    await storage.upsertModelProfile({
+      name: "good",
+      reviewModel: "known",
+      authToken: "private-token",
+    });
+    await storage.upsertModelProfile({ name: "bad", routingModel: "missing" });
+    await storage.upsertModelProfile({ name: "unsupported" });
+    await storage.stores.modelProfiles.patch({
+      id: "unsupported",
+      value: { harness: "absent" },
+    });
+    await storage.close();
+    let stdout = "";
+    const catalog = catalogDependencies([model("known")], {
+      stdout: createStringWriter((text) => (stdout += text)),
+    });
+    const check = (...args: string[]) =>
+      runCli(
+        [
+          "model-profile",
+          "check",
+          "--sqlite-database-path",
+          path,
+          "--output",
+          "json",
+          ...args,
+        ],
+        catalog.dependencies,
+      );
+    await expect(check()).resolves.toBe(1);
+    expect(stdout).not.toContain("private-token");
+    expect(JSON.parse(stdout)).toMatchObject([
+      { name: "bad", ok: false, error: expect.stringContaining("missing") },
+      { name: "good", ok: true, effectiveHarness: "copilot" },
+      {
+        name: "unsupported",
+        ok: false,
+        error: expect.stringContaining("absent"),
+      },
+    ]);
+    expect(catalog.listModels).toHaveBeenCalledTimes(2);
+    stdout = "";
+    await expect(check("--name", "good")).resolves.toBe(0);
+    expect(JSON.parse(stdout)).toHaveLength(1);
+    await expect(check("--name", "unknown")).rejects.toThrow("was not found");
+  });
+
   it("lists a stable, sorted catalog in JSON and plain output", async () => {
     const models = [
       model("z-model"),

@@ -250,11 +250,12 @@ List models available to the current GitHub Copilot identity, the credentials st
 
 ```bash
 reviewphin model-profile available-models
+reviewphin model-profile available-models --harness copilot
 reviewphin model-profile available-models --model-profile copilot-team-a
 reviewphin model-profile available-models --auth-token github_pat_xxxxxxxxxxxxxxxxxxxx
 ```
 
-`--model-profile` and `--auth-token` cannot be used together. A direct token is not stored or included in output.
+Use `--harness <id>` to override the server default for this lookup. A named profile supplies both the harness and credentials, so `--model-profile` cannot be combined with `--harness` or `--auth-token`. A direct token is not stored or included in output.
 
 Pretty output is a table with Model, Name, Reasoning, Default effort, and Vision columns. Plain output has one tab-separated row per model in that order. JSON has the following shape:
 
@@ -277,6 +278,7 @@ Models are sorted by ID. Catalog or authentication failures exit with code 1; JS
 
 | Flag                        | Required | Description                                                       |
 | --------------------------- | -------- | ----------------------------------------------------------------- |
+| `--harness`                 | No       | Choose the harness for this lookup. Only `copilot` is supported. |
 | `--model-profile`           | No       | Use credentials from this named native profile.                   |
 | `--auth-token`              | No       | Use this GitHub token for the catalog request without storing it. |
 | `--sqlite-database-path`    | No       | Override the SQLite path when `--model-profile` is used.          |
@@ -285,6 +287,9 @@ Models are sorted by ID. Catalog or authentication failures exit with code 1; JS
 ---
 
 ### `model-profile add`
+
+Use `reviewphin model-profile add --help --harness copilot` to see the shared flags and the options declared by Copilot. Updates use the stored pin unless you change or clear it. Unknown flags and conflicting set and clear options fail before model discovery.
+
 
 Create or update a named model profile.
 
@@ -322,8 +327,11 @@ reviewphin model-profile add \
 | Flag                                       | Required | Description                                                                                                       |
 | ------------------------------------------ | -------- | ----------------------------------------------------------------------------------------------------------------- |
 | `--name`                                   | Yes      | Stable profile name. Used in `--model-profile` flags and `/reviewphin-profile` MR directives.                     |
-| `--base-url`                               | No       | BYOK provider base URL. Leave unset for native Copilot CLI profiles.                                              |
-| `--provider-type`                          | No       | `openai`, `azure`, or `anthropic`. Required when `--base-url` is set.                                             |
+| `--harness`                                | No       | Pin the profile to a harness. Only `copilot` is supported. |
+| `--clear-harness-options`                  | No       | Remove all harness-specific settings before applying new ones. To change the destination of a stored token, also pass `--clear-auth-token` or `--auth-token`. |
+| `--clear-harness`                          | No       | Follow `REVIEWPHIN_DEFAULT_HARNESS` instead of keeping a pin. |
+| `--base-url`                               | No       | HTTP or HTTPS endpoint without embedded credentials or fragments. See [provider query parameters](../model-profiles/#provider-query-parameters). Leave unset for native Copilot CLI profiles.                                              |
+| `--provider-type`                          | No       | `openai`, `azure`, or `anthropic`. Requires `--base-url`.                                             |
 | `--wire-api`                               | No       | `responses` or `completions`. Defaults to `responses` for BYOK profiles.                                          |
 | `--auth-token`                             | No       | API key for the BYOK provider, or an override GitHub PAT for Copilot profiles. Always masked in CLI output.       |
 | `--review-model`                           | No       | Model identifier for review runs. Required when `--base-url` is set.                                              |
@@ -355,9 +363,22 @@ Successful JSON adds `modelValidation` with `status`, sorted `checkedModels`, an
 
 ---
 
+### `model-profile check`
+
+Check every profile or select one with `--name`. The command validates harness settings and checks explicit native model IDs using each profile's credentials. It leaves profile settings unchanged.
+
+```bash
+reviewphin model-profile check
+reviewphin model-profile check --name team --output json
+```
+
+The command exits nonzero for invalid settings, missing models, or unavailable catalogs, including custom providers. JSON returns an array with `name`, `effectiveHarness`, `ok`, and either `validation` or `error`. Use `--sqlite-database-path` or `--storage-provider-module` to select storage.
+
+---
+
 ### `model-profile list`
 
-Print all model profiles.
+Print all model profiles. The stored `harness` is `null` in JSON when the profile follows the server default. The `effectiveHarness` field shows which harness the profile will use. The `harnessOptions` field shows its public settings and display defaults.
 
 ```bash
 reviewphin model-profile list
@@ -511,7 +532,11 @@ Comment submissions use the same deduplication identity as webhook submissions. 
 
 After a local test completes, the CLI loads the stored result. Without `--report`, it prints a formatted report to the terminal. With `--report <path>` or `-r <path>`, it writes the same result as UTF-8 Markdown and replaces the file if it already exists. The report path is local to the CLI and is never sent to the runner. `--report` requires `--no-publish` or `--no-comment`; it cannot be combined with `--no-watch`, because the CLI must wait for the stored result before writing the file. These combinations are validated before the job is queued.
 
-Watch mode reports persisted status changes and follows the selected attempt through retries. In pretty mode on an interactive terminal, it keeps a dashboard in place with separate status, identity, and latest-activity sections. The dashboard uses the available terminal width and wraps recent activity messages onto aligned continuation lines. Plain output and redirected pretty output remain append-only. The watcher tails live logs only when the configured run-log directory is locally accessible or shared with the runner. Missing live logs do not affect persisted status or findings. Leaving watch mode with `SIGINT` or `SIGTERM` does not cancel the job.
+Watch mode follows the job through retries. **Elapsed** counts time since you started watching, including queue time and retry delays. When the job has multiple runs, **Run** shows the attempt number. Each reviewer prompt has a default timeout of 10 minutes, including time spent on tool calls. To change it, set `REVIEWPHIN_HARNESS_TIMEOUT_MS` in milliseconds and restart the runner. An existing `COPILOT_TIMEOUT_MS` still applies when the new setting is unset.
+
+On an interactive terminal, pretty mode uses a temporary screen. The dashboard reflows when you resize the window and prioritizes status and recent activity when space is limited. When the job finishes, the terminal returns to its previous screen and prints the final dashboard once. Plain output and redirected pretty output remain append-only.
+
+The watcher tails live logs only when the configured run-log directory is locally accessible or shared with the runner. Missing live logs do not affect persisted status or findings. Leaving watch mode with `SIGINT` or `SIGTERM` does not cancel the job.
 
 With `--output json`, watch mode emits JSONL events: `review_submitted`, `job_status`, `run_status`, `activity`, and a final `review_completed`. A successful local test without `--report` then emits a `review_result` event containing the stored result. Activity events retain a safe projection of up to four scalar log-data fields; nested values are omitted and credential-like fields are redacted. Human-readable activity details use the same projection. `--no-watch --output json` is not a stream and returns exactly one summary object.
 
@@ -550,7 +575,7 @@ Historical results that use the former `threadId` name in prior-discussion dispo
 
 Human-readable reports identify the tenant, merge request or pull request, completion time, trigger and publication modes, head SHA, job, and run. Suggested changes show the filename, line range, and replacement. When the stored code-review snapshot contains those lines, the report also shows the exact code being replaced.
 
-With `--output json`, the command returns an array of report objects. Each object contains the stored result and a `suggestedChanges` array with `path`, `startLine`, `endLine`, `replacedText`, and `replacement`. `replacedText` is `null` when the stored diff does not contain the complete suggested range. With `--report`, JSON output instead includes the resolved report path, count, and matching report objects.
+With `--output json`, the command returns an array of report objects. Each object contains the recorded provider, model, profile name, stored result and a `suggestedChanges` array with `path`, `startLine`, `endLine`, `replacedText`, and `replacement`. `replacedText` is `null` when the stored diff does not contain the complete suggested range. With `--report`, JSON output instead includes the resolved report path, count, and matching report objects.
 
 ---
 
@@ -589,7 +614,9 @@ If you provide `--trigger-comment-action`, `--trigger-comment-updated-at`, or `-
 
 ### `metrics sessions`
 
-Print metrics from configured storage. Sessions are grouped by their reported usage unit, so AI credits, legacy premium requests, custom harness units, and sessions without billable usage are never added together.
+Print metrics from configured storage. Each harness declares its usage units. Reports group sessions by harness and unit and keep sessions without reported usage separate.
+
+Copilot records only AI credits for new sessions. An explicit zero means the session used no credits. If the SDK omits credit usage, the amount is unknown and token counts are still recorded. Premium requests are deprecated. Historical totals remain available in their own group.
 
 ```bash
 reviewphin metrics sessions
@@ -597,6 +624,7 @@ reviewphin metrics sessions
 
 | Flag                        | Required | Description                                                                     |
 | --------------------------- | -------- | ------------------------------------------------------------------------------- |
+| `--harness`                 | No       | Filter by registered ID such as `copilot` or a stored metrics name such as `github.copilot-sdk`. |
 | `--connection`              | No       | Include only tenants assigned to this globally unique platform connection name. |
 | `--from`                    | No       | Include runs started on or after this UTC calendar date (`YYYY-MM-DD`).         |
 | `--to`                      | No       | Include runs started on or before this UTC calendar date (`YYYY-MM-DD`).        |
@@ -621,4 +649,4 @@ reviewphin metrics collect --run-log-dir ./data/run-logs
 | `--sqlite-database-path`    | No       | Override the SQLite path.                                       |
 | `--storage-provider-module` | No       | Override the storage module.                                    |
 
-Collection upserts by interaction run, harness, and harness-native session key. A matching stored record is updated from the file. Unknown interaction runs and files without usable session identity are skipped. Collection never moves or deletes source files, and collecting unchanged files again makes no data changes.
+Collection upserts by interaction run, harness, and harness-native session key. A matching stored record is updated from the file unless it uses a deprecated unit. Replaying a Copilot log leaves existing premium-request rows unchanged and never converts legacy costs into credits. Unknown interaction runs and files without usable session identity are skipped. Collection never moves or deletes source files, and collecting unchanged files again makes no data changes.
