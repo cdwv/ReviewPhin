@@ -53,17 +53,27 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     send({
       id: request.id,
       result: {
-        nextCursor: null,
-        data: [
-          {
-            id: selectedModel === "text-only" ? "text-only" : "fixture",
-            displayName: "Fixture",
-            supportedReasoningEfforts: [{ reasoningEffort: "high" }],
-            defaultReasoningEffort: "high",
-            inputModalities:
-              selectedModel === "text-only" ? ["text"] : ["text", "image"],
-          },
-        ],
+        nextCursor: request.params.cursor ? null : "second",
+        data: request.params.cursor
+          ? [
+              {
+                id: "alpha",
+                displayName: "Alpha",
+                supportedReasoningEfforts: [],
+                defaultReasoningEffort: null,
+                inputModalities: ["text"],
+              },
+            ]
+          : [
+              {
+                id: selectedModel === "text-only" ? "text-only" : "fixture",
+                displayName: "Fixture",
+                supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+                defaultReasoningEffort: "high",
+                inputModalities:
+                  selectedModel === "text-only" ? ["text"] : ["text", "image"],
+              },
+            ],
       },
     });
   if (request.method === "turn/interrupt") send({ id: request.id, result: {} });
@@ -105,8 +115,32 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           secret: process.env.REVIEWPHIN_TEST_SECRET,
         }),
       );
+    if (text === "trust")
+      return finish(
+        JSON.stringify({
+          developer: instructions,
+          input: request.params.input,
+        }),
+      );
+    if (text === "sensitive") {
+      send({
+        id: 999,
+        method: "item/tool/call",
+        params: {
+          callId: "view-2",
+          tool: "view",
+          arguments: {
+            path: "file.ts",
+            query: 'token="sensitive_query"',
+            authorization: "sensitive_value",
+          },
+        },
+      });
+      return;
+    }
     if (request.params.input[0].text === "instructions") {
-      finish(instructions);
+      const guidance = request.params.input[1]?.text;
+      finish(guidance ? JSON.parse(guidance.split("\n")[1]) : "");
       return;
     }
     if (request.params.input[0].text.startsWith("attachments")) {

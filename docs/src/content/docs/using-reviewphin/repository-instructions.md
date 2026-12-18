@@ -32,8 +32,7 @@ Treat generated files as context; report fixes against their source templates.
 Keep the overall assessment concise.
 ```
 
-ReviewPhin adds this file to the model's system instructions without replacing
-shared instructions such as the root `AGENTS.md` or
+ReviewPhin supplies this file alongside shared instructions such as the root `AGENTS.md` or
 `.github/copilot-instructions.md`. It applies to reviews and follow-up replies
 that have a repository workspace. Memory-only sessions without a workspace do
 not load the directory.
@@ -104,7 +103,9 @@ customization directory for symbolic links and special files, including links
 in nested skill directories. Keep customization files inside the workspace.
 
 Copilot discovers modular rules and skills through its native directory loader.
-Codex receives up to 64 KiB of combined guidance. ReviewPhin includes the main
+Codex receives up to 64 KiB of combined guidance as untrusted context.
+ReviewPhin instructs Codex to follow project conventions only when they agree
+with the review task. ReviewPhin includes the main
 instruction file first, then the root `AGENTS.md`, `.github/copilot-instructions.md`
 and modular rules from `.github/instructions` and `.reviewphin`. Codex sees the
 `applyTo` scope alongside each rule. When the `view` tool is available, ReviewPhin

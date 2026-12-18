@@ -30,6 +30,7 @@ For Codex, set `REVIEWPHIN_DEFAULT_HARNESS=codex` in `.env.docker` or pin indivi
 
 ```bash
 docker compose build
+mkdir -p -m 700 ./data/codex
 docker compose run --rm worker codex login --device-auth
 ```
 

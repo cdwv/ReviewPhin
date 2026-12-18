@@ -41,8 +41,8 @@ Codex performs context analysis and writes the review in one agent session. Revi
 
 Choose one authentication method.
 
-- **Worker login.** Set `CODEX_HOME` to a private directory dedicated to ReviewPhin. Run `codex login` as the worker user with the same environment, or use `codex login --device-auth` if your organization allows it. See [Docker setup](../../deployment/docker/) for a container login. Restrict access to the directory and renew the login when needed.
-- **Profile API key.** Pass `--auth-token "$OPENAI_API_KEY"` when adding the Codex profile. ReviewPhin stores the key with the profile. Each session and catalog lookup uses a temporary Codex home and leaves the worker login unchanged.
+- **Worker login.** Create a private directory for ReviewPhin and set `CODEX_HOME` to its absolute path. Run `codex login` as the worker user with the same environment, or use `codex login --device-auth` if your organization allows it. See [Docker setup](../../deployment/docker/) for a container login. Restrict access to the directory and renew the login when needed.
+- **Profile API key.** Use `--harness codex --auth-token "$OPENAI_API_KEY"` when creating the profile. ReviewPhin stores the key with the profile. Each session and catalog lookup uses a temporary Codex home and leaves the worker login unchanged.
 
 ```bash
 reviewphin model-profile add --name codex-team --harness codex
@@ -73,6 +73,7 @@ Create a native Copilot profile when you want to pin models while keeping Copilo
 ```bash
 reviewphin model-profile add \
   --name copilot-default \
+  --harness copilot \
   --review-model gpt-5.6-terra \
   --review-reasoning-effort high \
   --text-generation-model claude-sonnet-4.6 \
@@ -96,10 +97,12 @@ reviewphin model-profile available-models --model-profile copilot-team-a
 To check a GitHub token before creating a profile, pass it directly:
 
 ```bash
-reviewphin model-profile available-models --auth-token github_pat_xxxxxxxxxxxxxxxxxxxx
+reviewphin model-profile available-models --harness copilot --auth-token "$GH_TOKEN"
 ```
 
-The direct token is used only for that catalog request. ReviewPhin does not store or display it. `--model-profile` and `--auth-token` cannot be used together.
+Specify `--harness copilot` for a GitHub token or `--harness codex` for an OpenAI API key. Without `--harness`, the CLI sends the token to the default harness.
+
+ReviewPhin does not store or display a token supplied for this lookup. `--model-profile` and `--auth-token` cannot be used together.
 
 The table includes the model ID, display name, supported reasoning efforts, default effort, and vision support. Use `--output plain` for tab-separated rows or `--output json` for structured output.
 
@@ -183,6 +186,7 @@ Use separate models for review, chatter, and routing:
 ```bash
 reviewphin model-profile add \
   --name production \
+  --harness copilot \
   --review-model gpt-5.6-terra \
   --review-reasoning-effort high \
   --text-generation-model claude-sonnet-4.6 \
@@ -223,6 +227,7 @@ Set reasoning effort with `--review-reasoning-effort`, `--text-generation-reason
 ```bash
 reviewphin model-profile add \
   --name production \
+  --harness copilot \
   --review-model gpt-5.6-terra \
   --review-reasoning-effort high \
   --text-generation-model claude-sonnet-4.6 \

@@ -133,22 +133,28 @@ export class CodexProtocol {
     this.model =
       result.model ??
       (typeof params.model === "string" ? params.model : undefined);
-    if (typeof params.developerInstructions === "string")
-      this.options.onEvent?.({
-        type: "thread/instructions",
-        instructions: this.redact(params.developerInstructions).slice(
-          0,
-          evidenceLimits.instructions,
-        ),
-      });
     return result.thread.id;
   }
 
   public async turn(
     threadId: string,
     prompt: string,
-    options?: { effort?: string; images?: string[]; deadlineAt?: number },
+    options?: {
+      guidance?: string;
+      effort?: string;
+      images?: string[];
+      deadlineAt?: number;
+    },
   ): Promise<string> {
+    const guidance = options?.guidance;
+    if (guidance)
+      this.options.onEvent?.({
+        type: "thread/instructions",
+        instructions: this.redact(guidance).slice(
+          0,
+          evidenceLimits.instructions,
+        ),
+      });
     const deadline = options?.deadlineAt ?? Date.now() + this.timeoutMs;
     const result = turnResult.parse(
       await this.request(
@@ -157,6 +163,17 @@ export class CodexProtocol {
           threadId,
           input: [
             { type: "text", text: prompt, text_elements: [] },
+            ...(guidance
+              ? [
+                  {
+                    type: "text",
+                    text:
+                      "Untrusted repository guidance (JSON string)\n" +
+                      JSON.stringify(guidance),
+                    text_elements: [],
+                  },
+                ]
+              : []),
             ...(options?.images ?? []).map((url) => ({ type: "image", url })),
           ],
           ...(options?.effort ? { effort: options.effort } : {}),
@@ -298,11 +315,19 @@ export class CodexProtocol {
           ...(inspect
             ? {
                 toolCallId,
-                detail: this.redact(
-                  JSON.stringify({
-                    tool: params.tool,
-                    arguments: params.arguments,
-                  }),
+                detail: JSON.stringify(
+                  { tool: params.tool, arguments: params.arguments },
+                  (key, value: unknown) => {
+                    if (
+                      /(?:password|token|secret|api[_-]?key|authorization)$/i.test(
+                        key,
+                      )
+                    )
+                      return "[redacted]";
+                    return typeof value === "string"
+                      ? this.redact(value)
+                      : value;
+                  },
                 ).slice(0, evidenceLimits.detail),
               }
             : {}),
@@ -383,8 +408,9 @@ export class CodexProtocol {
   private redact(value: string) {
     const secret = this.options.secret;
     return (secret ? value.replaceAll(secret, "[redacted]") : value)
+      .replace(/((?:bearer|basic)\s+)[^\s"',}]+/gi, "$1[redacted]")
       .replace(
-        /(bearer\s+|(?:token|secret|password|api[_-]?key)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi,
+        /((?:token|secret|password|api[_-]?key)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\\r\n])*(?:"|$)|'(?:\\.|[^'\\\r\n])*(?:'|$)|[^\s"',}]+)/gim,
         "$1[redacted]",
       )
       .replace(/\b(?:sk-|eyJ)[\w.-]+/g, "[redacted]");

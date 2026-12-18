@@ -153,6 +153,7 @@ With Docker Compose, sign in and create a profile for the projects that should u
 
 ```sh
 docker compose build
+mkdir -p -m 700 ./data/codex
 docker compose run --rm worker codex login --device-auth
 docker compose run --rm worker reviewphin model-profile add --name codex-team --harness codex
 docker compose run --rm worker reviewphin model-profile available-models --model-profile codex-team

@@ -252,7 +252,7 @@ List models using the selected harness login, a named profile or a token supplie
 reviewphin model-profile available-models
 reviewphin model-profile available-models --harness copilot
 reviewphin model-profile available-models --model-profile copilot-team-a
-reviewphin model-profile available-models --auth-token github_pat_xxxxxxxxxxxxxxxxxxxx
+reviewphin model-profile available-models --harness copilot --auth-token "$GH_TOKEN"
 ```
 
 Use `--harness <id>` to override the server default for this lookup. A named profile supplies both the harness and credentials, so `--model-profile` cannot be combined with `--harness` or `--auth-token`. A direct token is not stored or included in output.
@@ -280,7 +280,7 @@ Models are sorted by ID. Catalog or authentication failures exit with code 1; JS
 | --------------------------- | -------- | ----------------------------------------------------------------- |
 | `--harness`                 | No       | Choose the harness for this lookup. Choose `copilot` or `codex`. |
 | `--model-profile`           | No       | Use credentials from this named native profile.                   |
-| `--auth-token`              | No       | Use this GitHub token or Codex API key for the catalog request without storing it. |
+| `--auth-token`              | No       | Send a token to the selected harness for this lookup only. Specify `--harness copilot` for a GitHub token or `--harness codex` for an OpenAI API key. |
 | `--sqlite-database-path`    | No       | Override the SQLite path when `--model-profile` is used.          |
 | `--storage-provider-module` | No       | Override the storage module when `--model-profile` is used.       |
 
@@ -297,6 +297,7 @@ Create or update a named model profile.
 # GitHub Copilot with the suggested review, chatter, and routing models
 reviewphin model-profile add \
   --name copilot-default \
+  --harness copilot \
   --review-model gpt-5.6-terra \
   --review-reasoning-effort high \
   --text-generation-model claude-sonnet-4.6 \
@@ -307,6 +308,7 @@ reviewphin model-profile add \
 # BYOK: self-hosted vLLM
 reviewphin model-profile add \
   --name byok-llama \
+  --harness copilot \
   --base-url http://vllm-host:8000/v1 \
   --provider-type openai \
   --review-model meta-llama/Llama-3.1-8B-Instruct \
@@ -316,6 +318,7 @@ reviewphin model-profile add \
 # BYOK: Azure OpenAI
 reviewphin model-profile add \
   --name azure-gpt5.4 \
+  --harness copilot \
   --base-url https://my-resource.openai.azure.com \
   --provider-type azure \
   --auth-token your-azure-key \

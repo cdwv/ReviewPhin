@@ -55,9 +55,12 @@ export class ProjectMemoryService {
 
   public async addEntry(
     input: ProjectMemoryToolInput,
+    signal?: AbortSignal,
   ): Promise<ProjectMemoryUpdateResult> {
     return this.runSerializedWrite(async () => {
+      signal?.throwIfAborted();
       const currentMemory = await this.backend.load();
+      signal?.throwIfAborted();
       if (!currentMemory.enabled) {
         throw new Error("Project memory is disabled");
       }
@@ -82,7 +85,9 @@ export class ProjectMemoryService {
         currentMemory.entries,
         nextEntries,
         input,
+        signal,
       );
+      signal?.throwIfAborted();
 
       if (
         !shouldCoalescePersistedMemory(
@@ -112,10 +117,12 @@ export class ProjectMemoryService {
             reason: "save-threshold",
           },
         });
+        signal?.throwIfAborted();
         memory = await this.backend.saveEntries(consolidatedEntries, {
           baseEntries,
         });
       } catch (error) {
+        signal?.throwIfAborted();
         this.logger.warn(
           {
             err: error,
@@ -161,6 +168,7 @@ export class ProjectMemoryService {
     baseEntries: ProjectMemoryContext["entries"],
     nextEntries: ProjectMemoryContext["entries"],
     input: ProjectMemoryToolInput,
+    signal?: AbortSignal,
   ): Promise<ProjectMemoryContext> {
     let attemptBaseEntries = baseEntries;
     let attemptEntries = nextEntries;
@@ -170,6 +178,7 @@ export class ProjectMemoryService {
       attempt < MEMORY_WRITE_CONFLICT_RETRY_LIMIT;
       attempt += 1
     ) {
+      signal?.throwIfAborted();
       const memory = await this.backend.saveEntries(attemptEntries, {
         baseEntries: attemptBaseEntries,
       });

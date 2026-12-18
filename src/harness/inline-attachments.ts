@@ -1,12 +1,54 @@
 import { readFile, stat } from "node:fs/promises";
 import { workspaceFile } from "./host-tools/workspace.js";
-import type { HarnessRunAttachments } from "./types.js";
-
 import { attachmentRequiresVision } from "./image-input.js";
+import type { HarnessRunAttachment, HarnessRunAttachments } from "./types.js";
+
 export interface InlineAttachmentLimits {
   maxBytes: number;
   maxTotalBytes: number;
   imageTypes: readonly string[];
+}
+
+type Selection = Extract<HarnessRunAttachment, { type: "selection" }>;
+// Positions use zero-based lines and UTF-16 offsets. Preserve the original
+// line breaks between the inclusive start and exclusive end.
+function selectionText(
+  data: Buffer,
+  range: NonNullable<Selection["selection"]>,
+): string {
+  const text = new TextDecoder("utf-8", {
+    fatal: true,
+    ignoreBOM: true,
+  }).decode(data);
+  const { start, end } = range;
+  if (start.line > end.line) throw new Error("Reversed range");
+  let line = 0;
+  let base = 0;
+  function offset(position: typeof start) {
+    if (
+      !Number.isSafeInteger(position.line) ||
+      position.line < 0 ||
+      !Number.isSafeInteger(position.character) ||
+      position.character < 0
+    )
+      throw new Error("Invalid position");
+    while (line < position.line) {
+      const next = text.indexOf("\n", base);
+      if (next < 0) throw new Error("Line out of range");
+      base = next + 1;
+      line++;
+    }
+    const next = text.indexOf("\n", base);
+    const limit =
+      next < 0 ? text.length : next - (text[next - 1] === "\r" ? 1 : 0);
+    if (position.character > limit - base)
+      throw new Error("Character out of range");
+    return base + position.character;
+  }
+  const from = offset(start);
+  const to = offset(end);
+  if (to < from) throw new Error("Reversed range");
+  return text.slice(from, to);
 }
 
 /** Resolve workspace references only for transports that require inline input. */
@@ -53,16 +95,35 @@ export async function prepareInlineAttachments(
         );
       continue;
     }
-    if (item.type === "selection" && item.text !== undefined) {
-      const excerpt = item.text.slice(0, 200000);
-      if (Buffer.byteLength(excerpt) > Math.min(limits.maxBytes, remaining)) {
+    if (item.type === "selection") {
+      let excerpt = item.text;
+      if (excerpt === undefined) {
+        try {
+          if (!workspace || !item.selection)
+            throw new Error("Missing workspace or range");
+          const target = await workspaceFile(workspace, item.filePath);
+          if ((await stat(target)).size > fileBudget)
+            throw new Error("Source too large");
+          const data = await readFile(target);
+          fileBudget -= data.length;
+          excerpt = selectionText(data, item.selection);
+        } catch {
+          text.push(
+            "Selection " + item.displayName + " could not be read safely.",
+          );
+          continue;
+        }
+      }
+      excerpt = excerpt.slice(0, 200000);
+      const size = Buffer.byteLength(excerpt);
+      if (size > Math.min(limits.maxBytes, remaining)) {
         text.push(
           "Selection omitted because the attachment limit was reached.",
         );
         continue;
       }
-      remaining -= Buffer.byteLength(excerpt);
-      text.push(`Selection ${item.displayName}:\n${excerpt}`);
+      remaining -= size;
+      text.push("Selection " + item.displayName + ":\n" + excerpt);
       continue;
     }
     if (item.type === "directory") {
@@ -71,7 +132,7 @@ export async function prepareInlineAttachments(
       );
       continue;
     }
-    const path = item.type === "selection" ? item.filePath : item.path;
+    const path = item.path;
     if (!workspace) {
       text.push(`Attachment ${path} is unavailable without a workspace.`);
       continue;

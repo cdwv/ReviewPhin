@@ -211,7 +211,18 @@ describe("HarnessSessionRuntime", () => {
       page: null,
       entries: [{ text: "Remember this." }],
     }));
-    createSessionMock.mockResolvedValue(createSession());
+    const session = createSession();
+    const send = session.sendAndWait.getMockImplementation()!;
+    const entry = {
+      memory: "Remember this.",
+      rationale: "Durable policy",
+      supersedes: [],
+    };
+    session.sendAndWait.mockImplementation(async () => {
+      await createSessionMock.mock.calls[0]![0].tools[0].handler(entry);
+      return send();
+    });
+    createSessionMock.mockResolvedValue(session);
     startMock.mockResolvedValue(undefined);
     stopMock.mockResolvedValue(undefined);
 
@@ -262,10 +273,8 @@ describe("HarnessSessionRuntime", () => {
       "view",
     ]);
 
-    await sessionOptions.tools[0].handler({
-      memory: "Remember this.",
-      rationale: "Durable policy",
-      supersedes: [],
+    await expect(sessionOptions.tools[0].handler(entry)).rejects.toMatchObject({
+      name: "AbortError",
     });
 
     expect(load).toHaveBeenCalledOnce();

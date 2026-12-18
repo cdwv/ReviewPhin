@@ -126,7 +126,7 @@ export function resolveHarnessTools(
           throw new Error("Project memory service was not configured");
         }
         const input = projectMemoryToolInputSchema.parse(args);
-        const result = await memoryService.addEntry(input);
+        const result = await memoryService.addEntry(input, context.signal);
 
         return result.changed
           ? `Project memory ${result.action}; it now contains ${result.memory.entries.length} entr${result.memory.entries.length === 1 ? "y" : "ies"}.`
