@@ -1,8 +1,12 @@
 import { glob } from "glob";
-import { readWorkspaceFile } from "./codex-workspace.js";
+import { readWorkspaceFile } from "../host-tools/workspace.js";
 
 /** Load repository-wide rules and advertise review skills to the agent. */
-export async function loadCodexCustomizations(root: string): Promise<string> {
+export async function loadCodexCustomizations(
+  root: string,
+  main: string,
+  warn: () => void,
+): Promise<string> {
   const instructions = await glob(
     [
       ".reviewphin/**/*.instructions.md",
@@ -22,20 +26,34 @@ export async function loadCodexCustomizations(root: string): Promise<string> {
     follow: false,
     dot: true,
   });
+  let remaining = 64 * 1024;
   const parts: string[] = [];
+  function append(text: string) {
+    const data = Buffer.from((parts.length ? "\n\n" : "") + text);
+    if (data.length > remaining) warn();
+    const part = data
+      .subarray(0, remaining)
+      .toString()
+      .replace(/\uFFFD$/, "");
+    parts.push(part);
+    remaining -= Math.min(remaining, data.length);
+  }
+  if (main) append(main);
   for (const path of instructions.sort()) {
+    if (!remaining) break;
     const text = await readWorkspaceFile(root, path);
-    parts.push(
+    append(
       `Review instructions from ${path}; honor any applyTo scope in the frontmatter:\n${text}`,
     );
   }
   for (const path of skills.sort()) {
+    if (!remaining) break;
     const text = await readWorkspaceFile(root, path);
     const header = text.match(/^---\s*\n([\s\S]*?)\n---/);
     if (header)
-      parts.push(
+      append(
         `Available review skill (${path}). Read the file using view when relevant:\n${header[0]}`,
       );
   }
-  return parts.join("\n\n");
+  return parts.join("");
 }

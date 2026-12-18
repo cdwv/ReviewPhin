@@ -94,10 +94,10 @@ describe("model availability CLI", () => {
         "--name",
         "team",
         "--harness",
-        "codex",
+        "unknown-harness",
         "--ignore-missing-model",
       ),
-    ).rejects.toThrow(/team.*unknown harness.*codex/);
+    ).rejects.toThrow(/team.*unknown harness.*unknown-harness/);
     await run("add", "--name", "team", "--clear-harness");
     await run("list");
     expect(JSON.parse(stdout)[0]).toMatchObject({
@@ -113,9 +113,9 @@ describe("model availability CLI", () => {
         "copilot",
       ),
     ).rejects.toThrow("Cannot use --model-profile and --harness");
-    await expect(run("available-models", "--harness", "codex")).rejects.toThrow(
-      "unknown harness",
-    );
+    await expect(
+      run("available-models", "--harness", "unknown-harness"),
+    ).rejects.toThrow("unknown harness");
     expect(catalog.factory).not.toHaveBeenCalled();
     await run(
       "available-models",

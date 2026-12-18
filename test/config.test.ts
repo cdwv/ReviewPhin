@@ -8,7 +8,10 @@ describe("loadConfig", () => {
     expect(
       loadConfig({ REVIEWPHIN_DEFAULT_HARNESS: "copilot" }).defaultHarness,
     ).toBe("copilot");
-    expect(() => loadConfig({ REVIEWPHIN_DEFAULT_HARNESS: "codex" })).toThrow(
+    expect(
+      loadConfig({ REVIEWPHIN_DEFAULT_HARNESS: "codex" }).defaultHarness,
+    ).toBe("codex");
+    expect(() => loadConfig({ REVIEWPHIN_DEFAULT_HARNESS: "unknown" })).toThrow(
       "REVIEWPHIN_DEFAULT_HARNESS",
     );
   });

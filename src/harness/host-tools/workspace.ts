@@ -1,8 +1,35 @@
 import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { stat, open, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 const MAX_FILE_BYTES = 200_000;
+
+export async function workspaceFile(root: string, path: string) {
+  const base = await realpath(root);
+  const check = (file: string) => {
+    const rel = relative(base, file);
+    if (
+      !rel ||
+      isAbsolute(rel) ||
+      rel
+        .split(sep)
+        .some(
+          (part) =>
+            part === ".." ||
+            part.toLowerCase() === ".git" ||
+            part.includes(":"),
+        )
+    )
+      throw new Error("Path is outside workspace");
+  };
+  const candidate = resolve(base, path);
+  check(candidate);
+  const canonical = await realpath(candidate);
+  check(canonical);
+  if (!(await stat(canonical)).isFile())
+    throw new Error("Path is not a regular file");
+  return canonical;
+}
 
 /** Read a bounded page of a regular file inside the hydrated repository. */
 export async function readWorkspaceFile(
@@ -18,24 +45,7 @@ export async function readWorkspaceFile(
     throw new Error("Invalid workspace path");
   if (!Number.isSafeInteger(offset) || offset < 0)
     throw new Error("Invalid offset");
-  const canonicalRoot = await realpath(root);
-  const candidate = resolve(canonicalRoot, path);
-  const relativePath = relative(canonicalRoot, candidate);
-  if (
-    !relativePath ||
-    relativePath === ".." ||
-    relativePath.startsWith(`..${sep}`)
-  )
-    throw new Error("Path is outside workspace");
-  const canonicalFile = await realpath(candidate);
-  const canonicalRelative = relative(canonicalRoot, canonicalFile);
-  if (
-    !canonicalRelative ||
-    canonicalRelative === ".." ||
-    canonicalRelative.startsWith(`..${sep}`) ||
-    canonicalRelative.split(sep).includes(".git")
-  )
-    throw new Error("Path is outside workspace");
+  const canonicalFile = await workspaceFile(root, path);
   const file = await open(
     canonicalFile,
     constants.O_RDONLY | constants.O_NOFOLLOW,
