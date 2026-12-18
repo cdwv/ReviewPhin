@@ -15,9 +15,9 @@
             ><span class="brand-mark">◉</span><span>ReviewPhin plans</span></a
           >
           <p class="rail-label">Checked</p>
-          <p class="rail-value">19 September 2026</p>
+          <p class="rail-value">18 December 2026</p>
           <p class="rail-label">Database format</p>
-          <p class="rail-value">storage-v007</p>
+          <p class="rail-value">storage-v009</p>
           <nav class="toc" aria-label="On this page">
             <a href="#order">What to do first</a>
             <a href="#data">Database changes</a>
@@ -29,15 +29,16 @@
       <main id="content">
         <header class="hero">
           <p class="eyebrow">Work we want to do</p>
-          <h1>Eight active plans and one parked draft.</h1>
+          <h1>Nine active plans and one parked draft.</h1>
           <p class="lede">
             Start at the top. The first plans fix things that can confuse users
             or produce bad review results. Later plans improve operator tools,
-            documentation, media coverage, and code health.
+            documentation and code health. Plan 17 tests whether more coding
+            agents can use the same interface.
           </p>
           <div class="meta-grid">
             <div class="meta-item">
-              <span>Listed plans</span><strong>9</strong>
+              <span>Listed plans</span><strong>10</strong>
             </div>
             <div class="meta-item">
               <span>Most urgent</span><strong>Safe publication</strong>
@@ -156,6 +157,19 @@
               </p>
             </article>
             <article class="card">
+              <span class="badge no-schema">17 · research</span>
+              <h3>
+                <a href="17.agent-client-protocol-spike.html"
+                  >Test the Agent Client Protocol</a
+                >
+              </h3>
+              <p>
+                Give two coding agents the same tasks. Spend up to two days
+                checking whether both can use ReviewPhin’s tools safely and
+                return a usable review.
+              </p>
+            </article>
+            <article class="card">
               <span class="badge contract">14 · parked design draft</span>
               <h3>
                 <a href="14.unified-finding-identity.html"
@@ -169,6 +183,16 @@
               </p>
             </article>
           </div>
+          <p>
+            <strong>Codex follow-up.</strong> Before adding a second agent to
+            Codex reviews, compare Copilot and Codex on the same
+            <a
+              href="../../docs/src/content/docs/development/review-quality-benchmark.md"
+              >review benchmark cases</a
+            >. Record review quality, time and token use. Check whether asking
+            Codex for a specific response format reduces retries while keeping
+            ReviewPhin’s own checks.
+          </p>
         </section>
 
         <section id="data">
@@ -236,6 +260,12 @@
                 <td>
                   No database change. Replace docs placeholders and add capture
                   scripts and static media assets.
+                </td>
+              </tr>
+              <tr>
+                <td>17. Agent Client Protocol</td>
+                <td>
+                  No database change. Run the experiment on a separate branch.
                 </td>
               </tr>
             </tbody>

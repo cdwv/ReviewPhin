@@ -9,7 +9,17 @@ Running from a source checkout is the fastest way to develop or evaluate ReviewP
 
 - Node.js 22.12 or newer.
 - pnpm (the repo pins a version through `packageManager`; `corepack enable` picks it up).
-- The GitHub Copilot CLI on your `PATH` if you plan to use the default Copilot model path, or a [model profile](../../management/model-profiles/) pointing at another provider.
+
+Install the programs needed by your [model profiles](../../management/model-profiles/).
+
+| Harness | Programs |
+| --- | --- |
+| `copilot` (default) | GitHub Copilot CLI |
+| `codex` (experimental) | Codex CLI and ripgrep (`rg`) |
+
+For Codex, use the `CODEX_CLI_VERSION` pinned in the Dockerfile. On Windows, ReviewPhin resolves the npm shim to its native executable. For other installations, set `CODEX_CLI_PATH` to the absolute path of `codex.exe`. Set `REVIEWPHIN_RIPGREP_PATH` if `rg` is outside `PATH`.
+
+Follow the [Codex login and profile instructions](../../management/model-profiles/#codex-cli-profile) before running a review.
 
 ## 1. Install dependencies
 

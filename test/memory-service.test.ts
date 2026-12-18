@@ -41,6 +41,43 @@ describe("ProjectMemoryService", () => {
     });
   });
 
+  it.each(["write", "coalesce"])(
+    "stops further memory work on cancellation during %s",
+    async (phase) => {
+      const controller = new AbortController();
+      const load = vi.fn(async () => ({
+        enabled: true,
+        page: null,
+        entries: [{ text: "A".repeat(4800) }],
+      }));
+      const saveEntries = vi.fn<ProjectMemoryBackend["saveEntries"]>(
+        async (entries) => {
+          if (phase === "write") controller.abort();
+          return { enabled: true, page: null, entries };
+        },
+      );
+      const coalesce = vi.fn(async () => {
+        controller.abort();
+        return [{ text: "Condensed memory." }];
+      });
+      const service = createService({
+        backend: { load, saveEntries },
+        consolidator: { coalesce } as unknown as ProjectMemoryConsolidator,
+      });
+      await expect(
+        service.addEntry(
+          {
+            memory: "Remember this.",
+            rationale: "Durable policy",
+            supersedes: [],
+          },
+          controller.signal,
+        ),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(saveEntries).toHaveBeenCalledOnce();
+      expect(coalesce).toHaveBeenCalledTimes(phase === "write" ? 0 : 1);
+    },
+  );
   it("retries the initial durable write against refreshed memory after a concurrent change", async () => {
     const saveEntries = vi
       .fn()

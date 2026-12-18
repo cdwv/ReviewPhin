@@ -6,11 +6,13 @@ import type {
 } from "./adapter.js";
 import type { HarnessCatalog } from "./selection.js";
 import type { AppConfig } from "../config.js";
+import { codexDefinition } from "./codex/definition.js";
 import { copilotDefinition } from "./copilot/definition.js";
 
 // Keep configuration and reporting available without loading an SDK.
 export const registeredHarnesses: readonly HarnessRegistration[] = [
   copilotDefinition,
+  codexDefinition,
 ];
 
 export function validateHarnesses(entries: readonly HarnessDefinition[]) {

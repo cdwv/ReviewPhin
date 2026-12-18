@@ -235,24 +235,24 @@ reviewphin tenant remove \
 
 ## Model profile commands
 
-Model profiles store LLM provider configuration. When no profiles exist, ReviewPhin uses the Copilot CLI directly. When profiles exist, the effective profile is resolved in this order:
+Model profiles store LLM provider configuration. ReviewPhin selects the model configuration in this order.
 
 1. `/reviewphin-profile <name>` directive in the code review description (the merge request description in GitLab today)
 2. the tenant's assigned profile
 3. the database default profile
-4. plain Copilot CLI fallback
+4. the server default harness with its own model settings
 
 See [model profiles](../model-profiles/) for provider-specific examples.
 
 ### `model-profile available-models`
 
-List models available to the current GitHub Copilot identity, the credentials stored in a named native profile, or a GitHub token supplied only for this request.
+List models using the selected harness login, a named profile or a token supplied for this request.
 
 ```bash
 reviewphin model-profile available-models
 reviewphin model-profile available-models --harness copilot
 reviewphin model-profile available-models --model-profile copilot-team-a
-reviewphin model-profile available-models --auth-token github_pat_xxxxxxxxxxxxxxxxxxxx
+reviewphin model-profile available-models --harness copilot --auth-token "$GH_TOKEN"
 ```
 
 Use `--harness <id>` to override the server default for this lookup. A named profile supplies both the harness and credentials, so `--model-profile` cannot be combined with `--harness` or `--auth-token`. A direct token is not stored or included in output.
@@ -278,9 +278,9 @@ Models are sorted by ID. Catalog or authentication failures exit with code 1; JS
 
 | Flag                        | Required | Description                                                       |
 | --------------------------- | -------- | ----------------------------------------------------------------- |
-| `--harness`                 | No       | Choose the harness for this lookup. Only `copilot` is supported. |
+| `--harness`                 | No       | Choose the harness for this lookup. Choose `copilot` or `codex`. |
 | `--model-profile`           | No       | Use credentials from this named native profile.                   |
-| `--auth-token`              | No       | Use this GitHub token for the catalog request without storing it. |
+| `--auth-token`              | No       | Send a token to the selected harness for this lookup only. Specify `--harness copilot` for a GitHub token or `--harness codex` for an OpenAI API key. |
 | `--sqlite-database-path`    | No       | Override the SQLite path when `--model-profile` is used.          |
 | `--storage-provider-module` | No       | Override the storage module when `--model-profile` is used.       |
 
@@ -297,6 +297,7 @@ Create or update a named model profile.
 # GitHub Copilot with the suggested review, chatter, and routing models
 reviewphin model-profile add \
   --name copilot-default \
+  --harness copilot \
   --review-model gpt-5.6-terra \
   --review-reasoning-effort high \
   --text-generation-model claude-sonnet-4.6 \
@@ -307,6 +308,7 @@ reviewphin model-profile add \
 # BYOK: self-hosted vLLM
 reviewphin model-profile add \
   --name byok-llama \
+  --harness copilot \
   --base-url http://vllm-host:8000/v1 \
   --provider-type openai \
   --review-model meta-llama/Llama-3.1-8B-Instruct \
@@ -316,6 +318,7 @@ reviewphin model-profile add \
 # BYOK: Azure OpenAI
 reviewphin model-profile add \
   --name azure-gpt5.4 \
+  --harness copilot \
   --base-url https://my-resource.openai.azure.com \
   --provider-type azure \
   --auth-token your-azure-key \
@@ -327,13 +330,13 @@ reviewphin model-profile add \
 | Flag                                       | Required | Description                                                                                                       |
 | ------------------------------------------ | -------- | ----------------------------------------------------------------------------------------------------------------- |
 | `--name`                                   | Yes      | Stable profile name. Used in `--model-profile` flags and `/reviewphin-profile` MR directives.                     |
-| `--harness`                                | No       | Pin the profile to a harness. Only `copilot` is supported. |
+| `--harness`                                | No       | Pin the profile to a harness. Choose `copilot` or `codex`. |
 | `--clear-harness-options`                  | No       | Remove all harness-specific settings before applying new ones. To change the destination of a stored token, also pass `--clear-auth-token` or `--auth-token`. |
 | `--clear-harness`                          | No       | Follow `REVIEWPHIN_DEFAULT_HARNESS` instead of keeping a pin. |
 | `--base-url`                               | No       | HTTP or HTTPS endpoint without embedded credentials or fragments. See [provider query parameters](../model-profiles/#provider-query-parameters). Leave unset for native Copilot CLI profiles.                                              |
 | `--provider-type`                          | No       | `openai`, `azure`, or `anthropic`. Requires `--base-url`.                                             |
 | `--wire-api`                               | No       | `responses` or `completions`. Defaults to `responses` for BYOK profiles.                                          |
-| `--auth-token`                             | No       | API key for the BYOK provider, or an override GitHub PAT for Copilot profiles. Always masked in CLI output.       |
+| `--auth-token`                             | No       | API key for Codex or a custom provider, or an override GitHub PAT for Copilot profiles. Always masked in CLI output.       |
 | `--review-model`                           | No       | Model identifier for review runs. Required when `--base-url` is set.                                              |
 | `--text-generation-model`                  | No       | Model for memory coalescing and lightweight generation. Defaults to `--review-model` when omitted.                |
 | `--routing-model`                          | No       | Model for classifying collected comments. Unset inherits the chatter model.                    |
@@ -357,7 +360,7 @@ reviewphin model-profile add \
 
 A field flag and its matching `--clear-*` flag cannot be used together. Re-running `add` updates only the fields present on the command line.
 
-Before writing, the command validates all explicit models in the complete resulting profile. A missing model uses JSON error code `model_not_found`; unavailable discovery uses `model_validation_unavailable`. Either failure leaves the target profile and current default unchanged. A null native review model uses the Copilot CLI default and needs no check. A null text-generation model inherits the review model.
+Before writing, the command validates all explicit models in the complete resulting profile. A missing model uses JSON error code `model_not_found`; unavailable discovery uses `model_validation_unavailable`. Either failure leaves the target profile and current default unchanged. A null native review model uses the selected harness default and needs no check. A null text-generation model inherits the review model.
 
 Successful JSON adds `modelValidation` with `status`, sorted `checkedModels`, and sorted `missingModels`. Status is `validated`, `not_required`, `ignored_missing`, or `ignored_unavailable`. Custom providers currently require `--ignore-missing-model` because their catalogs cannot be verified through one common discovery contract.
 
@@ -413,7 +416,7 @@ This command does not revalidate the profile's models. Save-time validation occu
 
 ### `model-profile clear-default`
 
-Remove the default flag from all profiles (fallback to Copilot CLI).
+Remove the default flag from all profiles. Runs without another profile use the server default harness.
 
 ```bash
 reviewphin model-profile clear-default
@@ -616,7 +619,7 @@ If you provide `--trigger-comment-action`, `--trigger-comment-updated-at`, or `-
 
 Print metrics from configured storage. Each harness declares its usage units. Reports group sessions by harness and unit and keep sessions without reported usage separate.
 
-Copilot records only AI credits for new sessions. An explicit zero means the session used no credits. If the SDK omits credit usage, the amount is unknown and token counts are still recorded. Premium requests are deprecated. Historical totals remain available in their own group.
+Codex reports tokens and tool calls without a billing unit. Copilot records only AI credits for new sessions. An explicit zero means the session used no credits. If the SDK omits credit usage, the amount is unknown and token counts are still recorded. Premium requests are deprecated. Historical totals remain available in their own group.
 
 ```bash
 reviewphin metrics sessions

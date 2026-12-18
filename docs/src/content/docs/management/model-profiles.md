@@ -1,11 +1,11 @@
 ---
 title: Model profiles
-description: Configure Copilot CLI, OpenAI-compatible endpoints, Azure OpenAI, and Anthropic.
+description: Configure Codex CLI, Copilot CLI, OpenAI-compatible endpoints, Azure OpenAI, and Anthropic.
 ---
 
-ReviewPhin selects models through named profiles stored in the database. When no profile is active, it uses the bundled GitHub Copilot CLI.
+ReviewPhin selects models through named profiles stored in the database. When no profile is active, the server default harness chooses its own model.
 
-A harness runs the model session. GitHub Copilot CLI (`copilot`) is currently the only supported harness. It can use native Copilot access or a custom provider such as an OpenAI-compatible endpoint, Azure OpenAI, or Anthropic.
+A harness runs the model session. GitHub Copilot CLI (`copilot`) supports native Copilot access and custom endpoints. Codex CLI (`codex`) uses the experimental Codex app server.
 
 Examples use `reviewphin` for readability — see [running the CLI](../#running-the-cli).
 
@@ -35,9 +35,28 @@ A retry can resume a saved comment batch only on its original harness. If the ha
 
 Startup checks profile fields without contacting model catalogs. Run `model-profile check` to validate all profiles and their explicit model names. Custom provider catalogs cannot currently be verified, so those checks return a nonzero exit code.
 
+## Codex CLI profile
+
+Codex performs context analysis and writes the review in one agent session. ReviewPhin provides read-only repository tools, Git inspection and project memory where enabled. It logs token counts and tool calls under `openai.codex`. Use `reviewphin metrics sessions --harness codex` to inspect them.
+
+Choose one authentication method.
+
+- **Worker login.** Create a private directory for ReviewPhin and set `CODEX_HOME` to its absolute path. Run `codex login` as the worker user with the same environment, or use `codex login --device-auth` if your organization allows it. See [Docker setup](../../deployment/docker/) for a container login. Restrict access to the directory and renew the login when needed.
+- **Profile API key.** Use `--harness codex --auth-token "$OPENAI_API_KEY"` when creating the profile. ReviewPhin stores the key with the profile. Each session and catalog lookup uses a temporary Codex home and leaves the worker login unchanged.
+
+```bash
+reviewphin model-profile add --name codex-team --harness codex
+reviewphin model-profile available-models --model-profile codex-team
+reviewphin model-profile check --name codex-team
+```
+
+Assign the profile to a tenant or use `/reviewphin-profile codex-team` in a merge request or pull request description. To pin a model, update the profile with `--review-model` and an ID from its catalog. If the default model exceeds the response budget, try a faster model. Check the catalog before setting a reasoning effort.
+
+Codex profiles reject `--base-url`, `--provider-type` and `--wire-api`. Select `--harness copilot` for the custom endpoint examples below.
+
 ## Copilot CLI profile
 
-When no model profile is active, ReviewPhin uses native Copilot access. For non-interactive runs, set one GitHub token variable:
+For non-interactive runs, set one GitHub token variable:
 
 ```ini
 GH_TOKEN=github_pat_xxxxxxxxxxxxxxxxxxxxxxxxxxxx
@@ -54,6 +73,7 @@ Create a native Copilot profile when you want to pin models while keeping Copilo
 ```bash
 reviewphin model-profile add \
   --name copilot-default \
+  --harness copilot \
   --review-model gpt-5.6-terra \
   --review-reasoning-effort high \
   --text-generation-model claude-sonnet-4.6 \
@@ -65,7 +85,7 @@ reviewphin model-profile add \
 Before pinning a model, list the catalog available to the current Copilot identity:
 
 ```bash
-reviewphin model-profile available-models
+reviewphin model-profile available-models --harness copilot
 ```
 
 The catalog comes from GitHub Copilot at command time. It can vary by token, account, organization policy, and date. To inspect the credentials stored in a native profile, use `--model-profile`:
@@ -77,10 +97,12 @@ reviewphin model-profile available-models --model-profile copilot-team-a
 To check a GitHub token before creating a profile, pass it directly:
 
 ```bash
-reviewphin model-profile available-models --auth-token github_pat_xxxxxxxxxxxxxxxxxxxx
+reviewphin model-profile available-models --harness copilot --auth-token "$GH_TOKEN"
 ```
 
-The direct token is used only for that catalog request. ReviewPhin does not store or display it. `--model-profile` and `--auth-token` cannot be used together.
+Specify `--harness copilot` for a GitHub token or `--harness codex` for an OpenAI API key. Without `--harness`, the CLI sends the token to the default harness.
+
+ReviewPhin does not store or display a token supplied for this lookup. `--model-profile` and `--auth-token` cannot be used together.
 
 The table includes the model ID, display name, supported reasoning efforts, default effort, and vision support. Use `--output plain` for tab-separated rows or `--output json` for structured output.
 
@@ -101,6 +123,7 @@ Any provider that exposes an OpenAI-compatible API can be used with `--provider-
 ```bash
 reviewphin model-profile add \
   --name byok-llama \
+  --harness copilot \
   --base-url http://vllm-host:8000/v1 \
   --provider-type openai \
   --review-model meta-llama/Llama-3.1-8B-Instruct \
@@ -114,6 +137,7 @@ For OpenAI's hosted API, use `https://api.openai.com/v1`:
 ```bash
 reviewphin model-profile add \
   --name openai-gpt5.4 \
+  --harness copilot \
   --base-url https://api.openai.com/v1 \
   --provider-type openai \
   --auth-token sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx \
@@ -130,6 +154,7 @@ Use the deployment name as `--review-model`.
 ```bash
 reviewphin model-profile add \
   --name azure-gpt5.4 \
+  --harness copilot \
   --base-url https://my-resource.openai.azure.com \
   --provider-type azure \
   --auth-token your-azure-api-key \
@@ -143,6 +168,7 @@ reviewphin model-profile add \
 ```bash
 reviewphin model-profile add \
   --name anthropic-claude \
+  --harness copilot \
   --base-url https://api.anthropic.com \
   --provider-type anthropic \
   --auth-token sk-ant-xxxxxxxxxxxx \
@@ -160,6 +186,7 @@ Use separate models for review, chatter, and routing:
 ```bash
 reviewphin model-profile add \
   --name production \
+  --harness copilot \
   --review-model gpt-5.6-terra \
   --review-reasoning-effort high \
   --text-generation-model claude-sonnet-4.6 \
@@ -200,6 +227,7 @@ Set reasoning effort with `--review-reasoning-effort`, `--text-generation-reason
 ```bash
 reviewphin model-profile add \
   --name production \
+  --harness copilot \
   --review-model gpt-5.6-terra \
   --review-reasoning-effort high \
   --text-generation-model claude-sonnet-4.6 \
@@ -227,11 +255,11 @@ The suggested models are examples. Availability depends on the account or organi
 
 ## Save-time model validation
 
-When you create or update a profile, ReviewPhin resolves the complete result first. It then checks every explicit native Copilot model against the catalog for that profile's credentials before changing storage. This includes stored model values retained during a partial update.
+When you create or update a profile, ReviewPhin resolves the complete result first. It then checks every explicit native model against the catalog for that profile's credentials before changing storage. This includes stored model values retained during a partial update.
 
 When a catalog lists supported reasoning levels, ReviewPhin checks the effective effort for each model, including inherited routing settings. An unsupported effort fails even with `--ignore-missing-model`. An empty list leaves the effort unverified.
 
-If an explicit model is missing, or the catalog cannot be loaded, the command fails and leaves both the profile and the current default unchanged. An unset native review model is valid: `null` tells Copilot CLI to choose its default and does not require a catalog lookup. An unset text-generation model inherits the review model, so the explicit review model is checked once.
+If an explicit model is missing, or the catalog cannot be loaded, the command fails and leaves both the profile and the current default unchanged. An unset native review model is valid: `null` tells the selected harness to choose its default and does not require a catalog lookup. An unset text-generation model inherits the review model, so the explicit review model is checked once.
 
 Custom providers do not share one reliable model-discovery endpoint or metadata format. ReviewPhin therefore cannot verify their model IDs. Use `--ignore-missing-model` when you have verified a custom provider separately and want to save it anyway, as shown in the examples above. The flag still attempts validation where discovery is supported and prints a warning explaining whether a model was missing or availability could not be verified.
 

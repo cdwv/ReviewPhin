@@ -1,7 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  onTestFinished,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { z } from "zod";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
 
 const { createSessionMock, listModelsMock, startMock, stopMock } = vi.hoisted(
@@ -34,6 +42,8 @@ import {
   providerUrlRedactor,
   redactProviderError,
 } from "../src/harness/provider-url.js";
+import type { HarnessRunLogRecord } from "../src/harness/run-log.js";
+import { createCodexHarness } from "../src/harness/codex/codex-harness.js";
 import { CopilotHarness } from "../src/harness/copilot/copilot-harness.js";
 import {
   HarnessSessionRuntime,
@@ -201,7 +211,18 @@ describe("HarnessSessionRuntime", () => {
       page: null,
       entries: [{ text: "Remember this." }],
     }));
-    createSessionMock.mockResolvedValue(createSession());
+    const session = createSession();
+    const send = session.sendAndWait.getMockImplementation()!;
+    const entry = {
+      memory: "Remember this.",
+      rationale: "Durable policy",
+      supersedes: [],
+    };
+    session.sendAndWait.mockImplementation(async () => {
+      await createSessionMock.mock.calls[0]![0].tools[0].handler(entry);
+      return send();
+    });
+    createSessionMock.mockResolvedValue(session);
     startMock.mockResolvedValue(undefined);
     stopMock.mockResolvedValue(undefined);
 
@@ -252,10 +273,8 @@ describe("HarnessSessionRuntime", () => {
       "view",
     ]);
 
-    await sessionOptions.tools[0].handler({
-      memory: "Remember this.",
-      rationale: "Durable policy",
-      supersedes: [],
+    await expect(sessionOptions.tools[0].handler(entry)).rejects.toMatchObject({
+      name: "AbortError",
     });
 
     expect(load).toHaveBeenCalledOnce();
@@ -1017,6 +1036,132 @@ describe("HarnessSessionRuntime", () => {
     expect(session.sendAndWait).toHaveBeenCalledOnce();
   });
 
+  function contractRuntime(root: string) {
+    return new HarnessSessionRuntime({
+      adapters: [
+        new CopilotHarness(),
+        createCodexHarness({
+          command: process.execPath,
+          args: [resolve("test/fixtures/codex-app-server.mjs")],
+          home: root,
+        }),
+      ],
+      logger: createLogger(),
+      runLogDir: root,
+      timeoutMs: 5000,
+      maxPromptMemoryChars: 5000,
+    });
+  }
+  it.each(["copilot", "codex"])(
+    "omits unsupported images and explains the omission for %s",
+    async (harness) => {
+      const root = await mkdtemp(join(tmpdir(), "reviewphin-vision-"));
+      onTestFinished(() => rm(root, { recursive: true, force: true }));
+      const session = createSession();
+      createSessionMock.mockResolvedValue(session);
+      listModelsMock.mockResolvedValue([
+        {
+          id: "text-only",
+          capabilities: { supports: { vision: false }, limits: {} },
+        },
+      ]);
+      const result = await contractRuntime(root).run({
+        modelConfig: { ...createFallbackModelConfig(), harness },
+        model: "text-only",
+        prompt: "attachments",
+        tools: [],
+        subagents: [],
+        attachments: [
+          {
+            type: "blob",
+            mimeType: "image/png",
+            data: "AQID",
+            displayName: "diagram.png",
+          },
+        ],
+      });
+      const sent =
+        harness === "copilot"
+          ? JSON.stringify(session.sendAndWait.mock.calls[0])
+          : result.response?.content;
+      expect(sent).toContain("does not support vision");
+      expect(sent).toContain("diagram.png");
+      expect(sent).not.toContain("AQID");
+    },
+  );
+  it.each(["copilot", "codex"])(
+    "offers exactly the requested workspace tool once for %s",
+    async (harness) => {
+      const root = await mkdtemp(join(tmpdir(), "reviewphin-tools-"));
+      onTestFinished(() => rm(root, { recursive: true, force: true }));
+      createSessionMock.mockResolvedValue(createSession());
+      const result = await contractRuntime(root).run({
+        modelConfig: { ...createFallbackModelConfig(), harness },
+        workingDirectory: root,
+        prompt: "tools",
+        tools: ["view", "view"],
+        subagents: [],
+      });
+      if (harness === "copilot")
+        expect(createSessionMock).toHaveBeenCalledWith(
+          expect.objectContaining({ availableTools: ["view"], tools: [] }),
+        );
+      else expect(result.response?.content).toBe(JSON.stringify(["view"]));
+    },
+  );
+  it.each(["copilot", "codex"])(
+    "applies the same correction and accounting contract for %s",
+    async (harness) => {
+      const root = await mkdtemp(join(tmpdir(), "reviewphin-contract-"));
+      onTestFinished(() => rm(root, { recursive: true, force: true }));
+      createSessionMock.mockResolvedValue(
+        createSession({
+          responses: [
+            { content: "broken", events: [createUsageEvent("first")] },
+            { content: '{"answer":42}', events: [createUsageEvent("second")] },
+          ],
+        }),
+      );
+      const runtime = contractRuntime(root);
+      const onMetrics = vi.fn().mockResolvedValue(undefined);
+      const result = await runtime.run({
+        modelConfig: { ...createFallbackModelConfig(), harness },
+        model: "fixture",
+        prompt: "invalid",
+        tools: [],
+        subagents: [],
+        logging: {
+          interactionRunId: "run",
+          interactionJobId: null,
+          tenantId: null,
+          pathSegments: ["review"],
+          onMetrics,
+        },
+        responseFormat: { schema: z.object({ answer: z.number() }) },
+      });
+      expect(result.parsed).toEqual({ answer: 42 });
+      expect(onMetrics).toHaveBeenCalledOnce();
+      const record = JSON.parse(
+        await readFile(join(root, harness, "review", "session.json"), "utf8"),
+      ) as HarnessRunLogRecord;
+      expect(record.structuredOutputAttempts).toHaveLength(2);
+      const usage = record.structuredOutputAttempts.flatMap(
+        (a) => a.modelUsage,
+      );
+      expect(usage).toHaveLength(2);
+      expect(onMetrics).toHaveBeenCalledWith(
+        expect.objectContaining({
+          harness: record.harness,
+          metrics: expect.objectContaining({
+            inputTokens: usage.reduce(
+              (sum, u) => sum + (u.inputTokens ?? 0),
+              0,
+            ),
+          }),
+        }),
+      );
+    },
+  );
   it("passes blob attachments through to the Copilot session", async () => {
     const session = createSession();
     createSessionMock.mockResolvedValue(session);

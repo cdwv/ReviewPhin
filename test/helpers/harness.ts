@@ -41,7 +41,13 @@ export async function setupHarness() {
     },
     capabilities: {
       nativeSubagents: false,
-      repositoryTools: ["view"],
+      repositoryTools: {
+        view: "native",
+        glob: "unsupported",
+        rg: "unsupported",
+        skill: "unsupported",
+      },
+      repositoryInstructions: "native",
     },
     listModels: async () => [],
     async openSession({ onEvent }) {
