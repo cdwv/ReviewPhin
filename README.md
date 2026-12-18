@@ -16,9 +16,9 @@ Run on your own infrastructure. Bring your own model. Use your own agent subscri
 
 ---
 
-ReviewPhin listens for GitLab and GitHub code review events, runs a multi-agent AI review, and publishes findings through each provider's native review model while only modifying content it created itself.
+ReviewPhin listens for GitLab and GitHub code review events, runs an AI review, and publishes findings through each provider's native review model while only modifying content it created itself.
 
-Model calls use either the default Copilot CLI harness or the Codex CLI harness, selected with `REVIEWPHIN_DEFAULT_HARNESS`. Copilot can use a subscription model or an [OpenAI-compatible API](https://reviewphin.com/docs/management/model-profiles/).
+Each [model profile](https://reviewphin.com/docs/management/model-profiles/) can use GitHub Copilot CLI or the experimental Codex CLI harness. Profiles without a pin follow `REVIEWPHIN_DEFAULT_HARNESS`, which defaults to `copilot`.
 
 Internally, code-review operations flow through a platform adapter layer with built-in GitLab and GitHub implementations.
 
@@ -46,7 +46,7 @@ _Created by [@rgembalik](https://github.com/rgembalik) with support from [CodeWa
 
 ## Quickstart with Docker
 
-The published image is `cdwv/reviewphin`. It bundles the GitHub Copilot CLI for default-mode operation and exposes the `reviewphin` CLI entrypoint.
+The published image is `cdwv/reviewphin`. It bundles GitHub Copilot CLI, Codex CLI and ripgrep and exposes the `reviewphin` CLI entrypoint.
 
 ### 1. Configure the worker
 
@@ -147,18 +147,18 @@ helm upgrade --install reviewphin "${REVIEWPHIN_CHART}" \
 
 ---
 
-### Use Codex CLI instead of Copilot
+### Use Codex alongside Copilot
 
-Set `REVIEWPHIN_DEFAULT_HARNESS=codex` in `.env.docker`, build the image, and sign in using a ChatGPT account:
+With Docker Compose, sign in and create a profile for the projects that should use Codex.
 
 ```sh
 docker compose build
-mkdir -p ./data/codex
 docker compose run --rm worker codex login --device-auth
-docker compose up -d
+docker compose run --rm worker reviewphin model-profile add --name codex-team --harness codex
+docker compose run --rm worker reviewphin model-profile available-models --model-profile codex-team
 ```
 
-The container stores Codex credentials in `/app/data/codex`, under the existing persistent `./data` volume. Restrict access to this directory. Monitor the login and usage limits; a login may need renewal. Use native Codex model names in ReviewPhin model profiles; Copilot BYOK provider profiles are not supported by the Codex harness. The Codex app-server protocol is experimental. Repository inspection uses read-only tools and the existing Git and memory services. The Codex harness performs context analysis and review in one agent session and uses read-only repository tools. Keep `CODEX_HOME` dedicated to ReviewPhin and do not configure external MCP servers in it. The Copilot harness remains the default.
+Protect the login under `./data/codex`. See [Codex profiles](https://reviewphin.com/docs/management/model-profiles/#codex-cli-profile) for API keys, model selection and login options.
 
 ## Adding tenants
 
@@ -360,7 +360,7 @@ The worker checks out the exact commit under review and gathers the diff, releva
 
 ### 3. Review
 
-The Reviewer runs two sequential agents inside one model session:
+Copilot runs two agents in sequence. Codex handles both roles in one agent session.
 
 1. **context-analyst** — finds the repository context most relevant to the changed files.
 2. **review-author** — produces structured findings with severity, category, an optional diff anchor, and an optional inline suggestion.
@@ -407,7 +407,10 @@ All variables are optional unless noted. For local Docker from source, put them 
 | `REVIEWPHIN_MAX_QUEUED_JOB_AGE_MS`                   | `21600000`                       | Max age from original enqueue before a queued job is expired (positive integer)    |
 | `REVIEWPHIN_JOB_LEASE_MS`                            | `120000`                         | Claim lease; heartbeat renews at one third of it (minimum `1000`)                  |
 | `REVIEWPHIN_JOB_RUNNER_ENABLED`                      | `true`                           | Set `false` for HTTP-only replicas that never claim or execute jobs                |
-| `REVIEWPHIN_DEFAULT_HARNESS`                         | `copilot`                         | Harness for unpinned profiles and runs without a profile. Only `copilot` is supported. |
+| `REVIEWPHIN_DEFAULT_HARNESS`                         | `copilot`                         | Choose `copilot` or `codex` for unpinned profiles and runs without a profile. |
+| `CODEX_CLI_PATH` | `codex` | Codex CLI executable. On Windows you can point directly to `codex.exe`. |
+| `CODEX_HOME` | Image sets `/app/data/codex` | Dedicated Codex configuration and login directory. Restrict access to its credentials. |
+| `REVIEWPHIN_RIPGREP_PATH` | `rg` | ripgrep executable for Codex repository searches. |
 | `REVIEWPHIN_HARNESS_TIMEOUT_MS`                      | `600000`                         | Default timeout per harness prompt in milliseconds (10 minutes), including tool calls. If unset, the runner uses `COPILOT_TIMEOUT_MS` when provided. |
 | `COPILOT_SDK_LOG_LEVEL`                              | _(none)_                         | SDK log verbosity: `none` \| `error` \| `warning` \| `info` \| `debug` \| `all`    |
 | `COPILOT_CLI_PATH`                                   | `/usr/local/bin/copilot` (image) | Path to the Copilot CLI binary                                                     |

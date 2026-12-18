@@ -3,7 +3,7 @@ title: Run with Docker
 description: Run the worker with Docker Compose.
 ---
 
-Docker Compose is the simplest production-adjacent way to run ReviewPhin on a single host. The published image is `cdwv/reviewphin`; it bundles the GitHub Copilot CLI and exposes the `reviewphin` CLI entrypoint.
+Docker Compose is the simplest production-adjacent way to run ReviewPhin on a single host. The published image is `cdwv/reviewphin`; it bundles GitHub Copilot CLI, Codex CLI and ripgrep and exposes the `reviewphin` CLI entrypoint.
 
 :::note[Media placeholder — first Docker boot]
 **Suggested clip (~20s):** `docker compose up -d`, then `curl .../healthz` returning `{"status":"ok"}`, then a `docker compose run --rm worker reviewphin tenant list`.
@@ -17,7 +17,7 @@ Copy the example environment file. Docker Compose reads `.env.docker`:
 cp .env.example .env.docker
 ```
 
-Set at least the public URL and model authentication:
+Set the public URL and choose model authentication. For Copilot, use a GitHub token.
 
 ```ini title=".env.docker"
 PUBLIC_URL=https://reviewphin.example.com
@@ -25,6 +25,15 @@ GH_TOKEN=github_pat_xxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
 `PUBLIC_URL` must be reachable by GitLab or GitHub. GitLab webhook secrets are configured per tenant with `--webhook-secret`, not through an environment variable. See [environment variables](../environment-variables/) for the full list.
+
+For Codex, set `REVIEWPHIN_DEFAULT_HARNESS=codex` in `.env.docker` or pin individual [model profiles](../../management/model-profiles/#codex-cli-profile) to Codex. For a shared worker login, run the following if your organization allows device sign-in.
+
+```bash
+docker compose build
+docker compose run --rm worker codex login --device-auth
+```
+
+The image sets `CODEX_HOME=/app/data/codex`. Protect `./data/codex` on the host. A profile with its own OpenAI API key can run without this login.
 
 ## 2. Start the container
 
