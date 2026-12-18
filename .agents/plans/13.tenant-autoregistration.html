@@ -294,7 +294,7 @@
             <summary>Technical notes for the implementing agent</summary>
             <ul>
               <li>
-                Create <code>storage-v007</code> from
+                Create the next storage contract revision from
                 <a href="../../src/storage/contract/current.d.ts"
                   >the current storage contract</a
                 >. Add required <code>autoRegisterTenants</code> and nullable
@@ -310,9 +310,9 @@
                 <a href="../../src/storage/adapters/sqlite/database.ts"
                   >the SQLite adapter</a
                 >, add the two connection columns and use a conflict-safe insert
-                followed by a read for first tenant creation. In
-                <a href="../../src/storage/adapters/flotiq/migrations/v002.ts"
-                  >the Flotiq definitions</a
+                followed by a read for first tenant creation. In a new
+                <a href="../../src/storage/adapters/flotiq/migrations"
+                  >Flotiq migration</a
                 >, add the connection fields, make the tenant key unique, map
                 the profile relation, populate false/null on existing objects,
                 and turn a uniqueness loser into a read of the winning tenant.
@@ -490,8 +490,8 @@
         </section>
         <nav class="footer-nav" aria-label="Plan navigation">
           <a href="15.documentation-media-capture.html">← Documentation media</a
-          ><a href="14.unified-finding-identity.html"
-            >Next: finding identity draft →</a
+          ><a href="17.agent-client-protocol-spike.html"
+            >Next: Agent Client Protocol experiment →</a
           >
         </nav>
       </main>

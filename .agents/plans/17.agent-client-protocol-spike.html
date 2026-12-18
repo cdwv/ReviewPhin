@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Plan 17 — Test the Agent Client Protocol as a general harness</title>
+    <link rel="stylesheet" href="_plan.css" />
+  </head>
+  <body data-priority="low">
+    <a class="skip-link" href="#content">Skip to plan</a>
+    <div class="shell">
+      <aside class="rail">
+        <div class="rail-inner">
+          <a class="brand" href="index.html"
+            ><span class="brand-mark">◉</span><span>ReviewPhin plans</span></a
+          >
+          <p class="rail-label">Plan 17</p>
+          <p class="rail-value">A two-day experiment with a clear verdict</p>
+          <p class="rail-label">Starts after</p>
+          <p class="rail-value">Codex support lands on the main branch</p>
+          <nav class="toc" aria-label="On this page">
+            <a href="#problem">What is wrong?</a>
+            <a href="#goal">What do we want?</a>
+            <a href="#fix">How do we fix it?</a>
+            <a href="#steps">Work steps</a>
+            <a href="#done">How do we know it works?</a>
+          </nav>
+        </div>
+      </aside>
+
+      <main id="content">
+        <header class="hero">
+          <p class="eyebrow">Plan 17 · Two-day experiment</p>
+          <h1>
+            Find out whether one shared protocol can replace per-agent code.
+          </h1>
+          <p class="lede">
+            The Agent Client Protocol (ACP) is a shared way for a program to
+            talk to coding agents such as Copilot, Gemini and Codex. If it
+            covers what ReviewPhin needs, one harness could support many agents.
+            Public documentation suggests gaps. This plan is a short, time-boxed
+            experiment that tests those gaps and ends with a decision. It ships
+            nothing to users.
+          </p>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <span>Importance</span><strong>Low</strong>
+            </div>
+            <div class="meta-item">
+              <span>Who notices</span><strong>Maintainers only</strong>
+            </div>
+            <div class="meta-item">
+              <span>Main area</span><strong>Model sessions</strong>
+            </div>
+            <div class="meta-item">
+              <span>Stored data</span><strong>No change</strong>
+            </div>
+          </div>
+          <div class="outcome">
+            <strong>Finished result:</strong> A results table on this page that
+            shows, for two real agents, which ReviewPhin needs the protocol
+            meets. It ends with one of three verdicts: build a general ACP
+            harness, wait for named protocol changes, or drop the idea.
+          </div>
+        </header>
+
+        <section id="problem">
+          <h2>What is wrong today?</h2>
+          <div class="card-grid">
+            <article class="card">
+              <h3>Every new agent needs its own code</h3>
+              <p>
+                Copilot is driven through its own library. Codex is driven
+                through its own experimental interface. A third agent would need
+                a third hand-written integration and its own upkeep.
+              </p>
+            </article>
+            <article class="card">
+              <h3>We only know ACP from documentation</h3>
+              <p>
+                Four independent reviews of the public documentation agreed that
+                ACP is promising but not ready. Nobody ran it. Agents differ in
+                what they support, so documentation alone cannot settle it.
+              </p>
+            </article>
+            <article class="card">
+              <h3>The documented gaps hit what a reviewer needs most</h3>
+              <p>
+                The protocol has no fixed reply format, reports token use only
+                roughly, and offers our own tools only through a separate tool
+                server. Read-only operation depends on each agent's own
+                switches.
+              </p>
+            </article>
+            <article class="card">
+              <h3>Codex through ACP gains little</h3>
+              <p>
+                The ACP adapter for Codex starts the same experimental interface
+                that ReviewPhin already uses. Test ACP with a new agent to see
+                how much work it would save.
+              </p>
+            </article>
+          </div>
+        </section>
+
+        <section id="goal">
+          <h2>What do we want instead?</h2>
+          <div class="flow" aria-label="How the experiment runs">
+            <div>
+              <strong>1. Build a throwaway harness</strong
+              ><span
+                >Use the same interface as Copilot and Codex. Keep the
+                experiment on a separate branch.</span
+              >
+            </div>
+            <div>
+              <strong>2. Run two real tasks</strong
+              ><span
+                >One full code review and one short routing question, on two
+                different agents.</span
+              >
+            </div>
+            <div>
+              <strong>3. Score each need</strong
+              ><span
+                >Fill a fixed table of pass or fail with evidence for every
+                need.</span
+              >
+            </div>
+            <div>
+              <strong>4. Record the verdict</strong
+              ><span
+                >Write the table and the decision on this page, with the reasons
+                and what would change the decision.</span
+              >
+            </div>
+          </div>
+          <ul class="checklist">
+            <li>
+              The experiment takes at most two working days. If it is not
+              finished, record what was learned and stop.
+            </li>
+            <li>
+              Nothing from the side branch reaches the main branch: no new
+              profile values, no stored data change, no new dependency.
+            </li>
+            <li>
+              The first agent is Copilot through its ACP mode, because it is
+              already installed and can be compared with today's Copilot
+              sessions.
+            </li>
+            <li>
+              The second agent is one ReviewPhin cannot use today, because that
+              is where a general harness would pay off.
+            </li>
+            <li>
+              Every score is backed by something observed: a log line, a file
+              listing, or a measured time.
+            </li>
+          </ul>
+          <div class="callout warning">
+            <strong>Open choice:</strong> the second agent. Gemini's
+            command-line agent is proposed because it speaks ACP without an
+            adapter. Claude through its adapter is the alternative. Pick the one
+            for which an account is available before starting.
+          </div>
+        </section>
+
+        <section id="fix">
+          <h2>How do we fix it?</h2>
+          <p>
+            Score each requirement for both agents. Use the results to decide
+            whether to build, wait or stop.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>What ReviewPhin needs</th>
+                <th>How the experiment tests it</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <strong>Must.</strong> The agent can use ReviewPhin's own file
+                  and Git tools.
+                </td>
+                <td>
+                  Offer the tools through a small tool server. Pass if the agent
+                  lists them and a review calls them.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>Must.</strong> The agent cannot edit the repository,
+                  run arbitrary commands or use unrelated network services.
+                </td>
+                <td>
+                  Use a disposable checkout and a local test endpoint. Ask the
+                  agent to write a file, run a command and contact the endpoint.
+                  Check the files, process log and endpoint log for any
+                  successful action.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>Must.</strong> A review comes back in the required
+                  structured format.
+                </td>
+                <td>
+                  Run the same review five times through the existing retry.
+                  Pass if at least four are valid.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>Must.</strong> The profile's model and reasoning level
+                  are honored.
+                </td>
+                <td>
+                  Set both for the session. Pass if the agent reports the chosen
+                  model, and an unsupported value gives a clear error.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>Must.</strong> A session stops on time and leaves no
+                  process behind.
+                </td>
+                <td>
+                  Cancel a running turn. Pass if it stops within five seconds
+                  and the agent exits, on Linux and on Windows.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>Must.</strong> It runs unattended with credentials set
+                  up in advance.
+                </td>
+                <td>
+                  Start with prepared credentials and with none. Pass if the
+                  first works and the second fails fast without asking a
+                  question.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>Should.</strong> Token use can be recorded per
+                  session.
+                </td>
+                <td>
+                  List which usage numbers the agent reports and which of our
+                  usage fields stay empty.
+                </td>
+              </tr>
+              <tr>
+                <td><strong>Should.</strong> Images can be attached.</td>
+                <td>
+                  Attach one image and ask what it shows. Record whether the
+                  agent accepts it.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>Should.</strong> A routing question fits its 20-second
+                  limit.
+                </td>
+                <td>
+                  Measure the time from start to first usable answer, ten times.
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <strong>Should.</strong> Repository instructions and skills
+                  reach the agent.
+                </td>
+                <td>
+                  Use a repository with a review instruction and check that the
+                  review follows it.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="steps">
+          <h2>Work steps</h2>
+          <ol class="sequence">
+            <li>
+              <div>
+                <strong>Prepare.</strong> Start from the main branch once it
+                includes Codex. Choose the second agent. Re-read the protocol
+                pages listed in the technical notes, because the protocol
+                changes often. Create the side branch.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Build the minimal harness.</strong> Start the agent,
+                open a session in the checked-out repository, send a prompt,
+                collect the streamed reply, and close. Answer every permission
+                request with a refusal unless it is for one of our own tools.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Offer our tools.</strong> Wrap the existing file and Git
+                tools in a small tool server that the agent starts. Leave the
+                project memory tool out, and note on paper how it could be
+                offered.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Run and score.</strong> Run the review and the routing
+                question on both agents. Fill the table. Keep the evidence for
+                every row.
+              </div>
+            </li>
+            <li>
+              <div>
+                <strong>Decide and record.</strong> Add the results table and
+                the verdict to this page. Delete the side branch or mark it as
+                an archive. If the verdict is to build, write a new plan; do not
+                extend the experiment.
+              </div>
+            </li>
+          </ol>
+          <table>
+            <thead>
+              <tr>
+                <th>Verdict</th>
+                <th>When</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Build a general ACP harness</td>
+                <td>Every "must" passes on both agents.</td>
+              </tr>
+              <tr>
+                <td>Wait</td>
+                <td>
+                  Every failed requirement depends on a protocol change already
+                  in draft. Name each change and check again when it is final.
+                </td>
+              </tr>
+              <tr>
+                <td>Drop for now</td>
+                <td>
+                  A required check fails for either agent and no planned
+                  protocol change covers the gap.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          <details>
+            <summary>Technical notes for the implementing agent</summary>
+
+            <h3>What was read before this plan (5 December 2026)</h3>
+            <ul>
+              <li>
+                Protocol: JSON-RPC between a client and an agent process over
+                standard input and output. Flow:
+                <code>initialize</code>, <code>session/new</code> with
+                <code>cwd</code> and <code>mcpServers</code>,
+                <code>session/prompt</code>, streamed
+                <code>session/update</code> messages,
+                <code>session/request_permission</code>,
+                <code>session/cancel</code>. Version 1 is the stable track;
+                version 2 is a preview with a changed prompt lifecycle. Use
+                version 1.
+              </li>
+              <li>
+                Pages to re-read:
+                <a href="https://agentclientprotocol.com/protocol/overview"
+                  >overview</a
+                >,
+                <a
+                  href="https://agentclientprotocol.com/protocol/v1/initialization"
+                  >initialization</a
+                >,
+                <a
+                  href="https://agentclientprotocol.com/protocol/v1/session-setup"
+                  >session setup</a
+                >,
+                <a
+                  href="https://agentclientprotocol.com/protocol/v1/prompt-turn"
+                  >prompt turn</a
+                >,
+                <a
+                  href="https://agentclientprotocol.com/protocol/v1/session-config-options"
+                  >session config options</a
+                >,
+                <a href="https://agentclientprotocol.com/protocol/v1/security"
+                  >security</a
+                >,
+                <a
+                  href="https://agentclientprotocol.com/protocol/v1/authentication"
+                  >authentication</a
+                >,
+                <a href="https://agentclientprotocol.com/protocol/v2/migration"
+                  >version 2 migration</a
+                >.
+              </li>
+              <li>
+                Drafts that decide the "wait" verdict:
+                <a href="https://agentclientprotocol.com/rfds/session-usage"
+                  >session usage</a
+                >,
+                <a
+                  href="https://agentclientprotocol.com/rfds/end-turn-token-usage"
+                  >end-turn token usage</a
+                >,
+                <a href="https://agentclientprotocol.com/rfds/mcp-over-acp"
+                  >MCP over ACP</a
+                >.
+              </li>
+              <li>
+                Agents:
+                <a
+                  href="https://docs.github.com/en/copilot/reference/copilot-cli-reference/acp-server"
+                  >Copilot CLI ACP server</a
+                >
+                (<code>copilot --acp</code>, public preview),
+                <a
+                  href="https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/acp-mode.md"
+                  >Gemini CLI ACP mode</a
+                >,
+                <a
+                  href="https://github.com/agentclientprotocol/claude-agent-acp"
+                  >Claude adapter</a
+                >,
+                <a href="https://github.com/agentclientprotocol/codex-acp"
+                  >Codex adapter</a
+                >
+                (starts the Codex app-server itself), and the
+                <a
+                  href="https://github.com/agentclientprotocol/registry/blob/main/.protocol-matrix/latest.md"
+                  >registry feature matrix</a
+                >.
+              </li>
+              <li>
+                Documented limits to confirm or refute: host tools only through
+                MCP servers named in <code>session/new</code>; no structured
+                output in the protocol; <code>usage_update</code> reports
+                context size and optional cost but not per-turn tokens; Copilot
+                sets its tool list and reasoning effort when the process starts,
+                not per session.
+              </li>
+            </ul>
+
+            <h3>Building the throwaway harness</h3>
+            <ul>
+              <li>
+                Implement
+                <a href="../../src/harness/adapter.ts"
+                  ><code>HarnessAdapter</code> and
+                  <code>HarnessSession</code></a
+                >
+                in <code>src/harness/acp/</code> on the side branch. Register
+                the adapter under a temporary ID. Use an isolated test database
+                and set <code>REVIEWPHIN_DEFAULT_HARNESS</code> to that ID. Use
+                a new test profile with the chosen model and reasoning level.
+                Leave its harness unset so it follows the test default.
+              </li>
+              <li>
+                Use the official TypeScript client library for ACP if its
+                current package name and version 1 support can be confirmed;
+                otherwise reuse the line-delimited JSON-RPC pattern from
+                <a href="../../src/harness/codex/app-server-client.ts"
+                  >the Codex client</a
+                >. See
+                <a href="../../src/harness/codex/process.ts"
+                  >the Codex process setup</a
+                >
+                for Windows handling and the environment allow-list. Keep
+                agent-specific login and executable settings in their own
+                adapter.
+              </li>
+              <li>
+                <code>initialize</code>: declare protocol version 1 and client
+                capabilities with file read, file write and terminal all off.
+                Record the agent's advertised capabilities, authentication
+                methods and config options in the results.
+              </li>
+              <li>
+                <code>session/new</code>: pass the repository folder as
+                <code>cwd</code> and one stdio MCP server. Collect
+                <code>agent_message_chunk</code> updates into the reply text.
+                Map <code>send</code>'s absolute deadline to a timer that calls
+                <code>session/cancel</code>, then stops the process.
+              </li>
+              <li>
+                Permission requests: allow only tools from our MCP server;
+                answer everything else with the reject option the agent offers.
+                Log every request for the read-only row.
+              </li>
+              <li>
+                Start flags that restrict built-in tools are agent-specific. For
+                Copilot, find the current flags in its ACP reference (the
+                research names <code>--available-tools</code>). Record the exact
+                command line used for each agent.
+              </li>
+            </ul>
+
+            <h3>Host tools as an MCP server</h3>
+            <ul>
+              <li>
+                On the side branch only, add a small stdio MCP server script
+                that exposes the file pattern, search, file read and read-only
+                Git tools from <code>src/harness/host-tools/</code> and
+                <a href="../../src/harness/git-readonly.ts"
+                  ><code>git-readonly.ts</code></a
+                >. Pass the repository folder and the trusted base and head
+                revisions as arguments. The MCP library is a dependency of the
+                side branch only.
+              </li>
+              <li>
+                The memory tool needs the tenant and storage, which live in the
+                worker process. Do not build it. Record whether each agent
+                advertises MCP over the ACP connection, which would keep tool
+                handlers inside the worker.
+              </li>
+            </ul>
+
+            <h3>Runs and evidence</h3>
+            <ul>
+              <li>
+                Review task: one case from
+                <a
+                  href="../../docs/src/content/docs/development/review-quality-benchmark.md"
+                  >the review quality benchmark</a
+                >, with the real review prompt and response schema from
+                <a href="../../src/review/harness-review-provider.ts"
+                  >the review provider</a
+                >. Routing task: the call in
+                <a href="../../src/review/interaction-router.ts"
+                  >the interaction router</a
+                >
+                with its 20-second limits.
+              </li>
+              <li>
+                Read-only row: before and after the run compare
+                <code>git status --porcelain</code> and a listing of the
+                temporary folder.
+              </li>
+              <li>
+                Usage row: map what the agent reports onto
+                <code>HarnessRunMetricsSummary</code> in
+                <a href="../../src/harness/types.ts">the shared types</a> and
+                list the fields that cannot be filled.
+              </li>
+              <li>
+                Also answer on paper, without building it: where would a general
+                ACP harness keep each agent's start command and flags, given
+                that a profile can store harness-specific settings? Keep
+                executable paths and launch arguments under operator control.
+              </li>
+              <li>
+                Record the results as a table in this page, below the verdict
+                table, with one column per agent, the agent versions, and the
+                date.
+              </li>
+            </ul>
+          </details>
+        </section>
+
+        <section id="done">
+          <h2>How do we know it works?</h2>
+          <ul class="checklist">
+            <li>
+              This page contains a filled results table for two agents, with
+              their versions and the date of the runs.
+            </li>
+            <li>Every row is marked pass or fail and names its evidence.</li>
+            <li>
+              The page states one verdict. A "wait" verdict names the protocol
+              feature to watch. A "build" verdict links to a new plan.
+            </li>
+            <li>
+              The main branch contains no code, dependency or setting from the
+              experiment.
+            </li>
+            <li>The work stopped within two working days.</li>
+          </ul>
+          <p>
+            <strong>Checks to run:</strong> on the main branch after the
+            experiment, <code>git status</code> shows only this page changed,
+            and <code>pnpm lint</code> and <code>pnpm test</code> still pass.
+          </p>
+        </section>
+
+        <nav class="footer-nav" aria-label="Plan navigation">
+          <a href="13.tenant-autoregistration.html">← Tenant onboarding</a
+          ><a href="14.unified-finding-identity.html"
+            >Next: finding identity draft →</a
+          >
+        </nav>
+      </main>
+    </div>
+  </body>
+</html>

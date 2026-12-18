@@ -267,14 +267,14 @@
             <ul>
               <li>
                 Use
-                <a href="../../src/storage/contract/history/storage-v005.d.ts"
+                <a href="../../src/storage/contract/current.d.ts"
                   ><code>InteractionRunRecord.resultJson</code></a
                 >
-                for the final review result. Comment batches now save a versioned
-                checkpoint in <code>repliesJson</code>, including review and
-                reply output for publication recovery. Reuse that recovery path
-                where it applies; the remaining work here also covers legacy and
-                manual review publication.
+                for the final review result. Comment batches now save a
+                versioned checkpoint in <code>repliesJson</code>, including
+                review and reply output for publication recovery. Reuse that
+                recovery path where it applies; the remaining work here also
+                covers legacy and manual review publication.
               </li>
               <li>
                 The store may need a claim-checked method such as
