@@ -85,7 +85,7 @@ reviewphin model-profile add \
 Before pinning a model, list the catalog available to the current Copilot identity:
 
 ```bash
-reviewphin model-profile available-models
+reviewphin model-profile available-models --harness copilot
 ```
 
 The catalog comes from GitHub Copilot at command time. It can vary by token, account, organization policy, and date. To inspect the credentials stored in a native profile, use `--model-profile`:
