@@ -1,3 +1,5 @@
+import { repositoryTools } from "./host-tools/repository.js";
+import type { HarnessDefinition } from "./adapter.js";
 import type { ProjectMemoryService } from "../memory/service.js";
 import { projectMemoryToolInputSchema } from "../memory/types.js";
 import { renderPrompt } from "../prompts/instruction-renderer.js";
@@ -25,7 +27,10 @@ export interface ResolvedHarnessTools {
 }
 
 interface HarnessRegistryContext {
-  repositoryTools: readonly RepositoryToolId[];
+  repositoryTools: HarnessDefinition["capabilities"]["repositoryTools"];
+  workingDirectory: string | undefined;
+  ripgrepPath: string;
+  signal: AbortSignal;
   memoryService?: ProjectMemoryService | null | undefined;
   gitReadonly?: GitReadonlyExecutionContext | null | undefined;
 }
@@ -38,17 +43,34 @@ const REVIEW_READ_ONLY_TOOL_IDS: HarnessToolId[] = [
   "git_readonly",
 ];
 
+export function isInspectionTool(name: string): boolean {
+  return REVIEW_READ_ONLY_TOOL_IDS.some((id) => id === name);
+}
+
 export function resolveHarnessTools(
   toolIds: HarnessToolId[],
   context: HarnessRegistryContext,
 ): ResolvedHarnessTools {
   const selectedToolIds = dedupePreservingOrder(toolIds);
-  const hostTools: HostTool[] = [];
+  const isRepositoryTool = (id: HarnessToolId): id is RepositoryToolId =>
+    Object.hasOwn(context.repositoryTools, id);
+  const hostTools = repositoryTools(
+    context.workingDirectory,
+    selectedToolIds.filter(
+      (id) => isRepositoryTool(id) && context.repositoryTools[id] === "host",
+    ),
+    context.ripgrepPath,
+    context.signal,
+  );
   const enabledToolIds: HarnessToolId[] = [];
 
   for (const toolId of selectedToolIds) {
-    if (context.repositoryTools.some((id) => id === toolId)) {
-      enabledToolIds.push(toolId);
+    if (isRepositoryTool(toolId)) {
+      if (
+        context.repositoryTools[toolId] === "native" ||
+        hostTools.some((tool) => tool.name === toolId)
+      )
+        enabledToolIds.push(toolId);
       continue;
     }
 

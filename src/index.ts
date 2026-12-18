@@ -46,6 +46,7 @@ async function main(): Promise<void> {
     logger,
     runLogDir: config.runLogDir,
     timeoutMs: config.harnessTimeoutMs,
+    ripgrepPath: config.ripgrepPath,
     maxPromptMemoryChars: config.maxPromptMemoryChars,
     adapters: harnessCatalog.adapters,
   });

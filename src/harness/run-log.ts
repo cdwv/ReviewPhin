@@ -48,6 +48,14 @@ interface HarnessStructuredOutputAttemptRecord {
   modelUsage: AttemptModelUsage[];
 }
 
+export const evidenceLimits = {
+  calls: 250,
+  detail: 1800,
+  result: 14_000,
+  total: 120_000,
+  instructions: 64_000,
+} as const;
+
 /** Optional portable inspection evidence for adapters with opaque event formats. */
 export interface HarnessEvidence {
   instructions?: string;
@@ -135,24 +143,32 @@ export class HarnessRunLog {
 
   public setEvidence(evidence: HarnessEvidence): void {
     // Bound the extra data even for sessions with very large tool responses.
-    let remaining = 120_000;
+    let remaining: number = evidenceLimits.total;
     const results: HarnessEvidence["results"] = [];
-    for (const result of evidence.results.slice(0, 250)) {
+    for (const result of evidence.results.slice(0, evidenceLimits.calls)) {
       if (!remaining) break;
-      const content = result.content.slice(0, Math.min(14_000, remaining));
+      const content = result.content.slice(
+        0,
+        Math.min(evidenceLimits.result, remaining),
+      );
       remaining -= content.length;
       results.push({ toolCallId: result.toolCallId, content });
     }
     this.record.evidence = {
       ...(evidence.instructions
-        ? { instructions: evidence.instructions.slice(0, 64_000) }
+        ? {
+            instructions: evidence.instructions.slice(
+              0,
+              evidenceLimits.instructions,
+            ),
+          }
         : {}),
       calls: evidence.calls
-        .slice(0, 250)
+        .slice(0, evidenceLimits.calls)
         .map(({ type, toolCallId, detail }) => ({
           type,
           toolCallId,
-          detail: detail.slice(0, 1800),
+          detail: detail.slice(0, evidenceLimits.detail),
         })),
       results,
     };

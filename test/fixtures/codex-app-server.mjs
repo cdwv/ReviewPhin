@@ -5,6 +5,8 @@ import { createInterface } from "node:readline";
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 let repair = false;
 let instructions = "";
+let selectedModel;
+let tools = [];
 let count = 0;
 const finish = (text) => {
   count += 1;
@@ -54,11 +56,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         nextCursor: null,
         data: [
           {
-            id: "fixture",
+            id: selectedModel === "text-only" ? "text-only" : "fixture",
             displayName: "Fixture",
             supportedReasoningEfforts: [{ reasoningEffort: "high" }],
             defaultReasoningEffort: "high",
-            inputModalities: ["text", "image"],
+            inputModalities:
+              selectedModel === "text-only" ? ["text"] : ["text", "image"],
           },
         ],
       },
@@ -74,8 +77,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         !request.params.ephemeral)
     )
       process.exit(3);
+    tools = request.params.dynamicTools?.map((tool) => tool.name) ?? [];
+    selectedModel = request.params.model;
     instructions = request.params.developerInstructions ?? "";
-    send({ id: request.id, result: { thread: { id: "thread-1" } } });
+    send({
+      id: request.id,
+      result: {
+        thread: { id: "thread-1" },
+        model: request.params.model ?? "fixture",
+      },
+    });
   }
   if (request.method === "turn/start") {
     const text = request.params.input[0].text;
@@ -86,6 +97,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     }
     send({ id: request.id, result: { turn: { id: "turn-1" } } });
     if (text === "no-finish") return;
+    if (text === "tools") return finish(JSON.stringify(tools));
     if (text === "environment")
       return finish(
         JSON.stringify({
@@ -102,6 +114,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return;
     }
     if (request.params.input[0].text === "invalid") {
+      send({
+        method: "thread/tokenUsage/updated",
+        params: { tokenUsage: { total: { inputTokens: 5, outputTokens: 1 } } },
+      });
       repair = true;
       finish("not json");
       return;
@@ -115,7 +131,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       send({
         id: 999,
         method: "item/tool/call",
-        params: { tool: "view", arguments: { path: "file.ts" } },
+        params: {
+          callId: "view-1",
+          tool: "view",
+          arguments: { path: "file.ts" },
+        },
       });
       return;
     }

@@ -53,7 +53,7 @@ Persisted interaction jobs are the queue source of truth. Enabled runner process
 | `REVIEWPHIN_DEFAULT_HARNESS`                         | `copilot`                         | Choose `copilot` or `codex` for unpinned profiles and runs without a profile. |
 | `CODEX_CLI_PATH` | `codex` | Codex CLI executable. On Windows you can point directly to `codex.exe`. |
 | `CODEX_HOME` | Image sets `/app/data/codex` | Dedicated Codex configuration and login directory. Restrict access to its credentials. |
-| `REVIEWPHIN_RIPGREP_PATH` | `rg` | ripgrep executable for Codex repository searches. |
+| `REVIEWPHIN_RIPGREP_PATH` | `rg` | ripgrep executable for repository searches provided by ReviewPhin, including Codex searches. |
 | `REVIEWPHIN_HARNESS_TIMEOUT_MS`                      | `600000`                            | Default timeout per harness prompt in milliseconds (10 minutes), including tool calls. If unset, the runner uses `COPILOT_TIMEOUT_MS` when provided. |
 | `COPILOT_SDK_LOG_LEVEL`                              | unset                               | SDK log verbosity: `none`, `error`, `warning`, `info`, `debug`, or `all`.      |
 | `COPILOT_CLI_PATH`                                   | image sets `/usr/local/bin/copilot` | Path to the Copilot CLI binary.                                                |

@@ -2,6 +2,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
 import { codexEnvironment, codexExecutable } from "./process.js";
+import { evidenceLimits } from "../run-log.js";
+import { isInspectionTool } from "../registry.js";
 import type { HarnessEvent } from "../types.js";
 import { z } from "zod";
 
@@ -18,7 +20,11 @@ const threadResult = z.object({
   thread: z.object({ id: z.string() }),
 });
 const turnResult = z.object({ turn: z.object({ id: z.string() }) });
-const toolParams = z.object({ tool: z.string(), arguments: z.unknown() });
+const toolParams = z.object({
+  callId: z.string().optional(),
+  tool: z.string(),
+  arguments: z.unknown(),
+});
 const itemParams = z.object({
   turnId: z.string(),
   item: z.object({ type: z.string(), text: z.string().optional() }),
@@ -55,6 +61,9 @@ export class CodexProtocol {
   private readonly closed: Promise<void>;
   private closing: Promise<void> | undefined;
   private turnInProgress: { threadId: string; turnId: string } | undefined;
+  private previousUsage: Record<string, number> = {};
+  private evidenceRemaining: number = evidenceLimits.total;
+  private inspectionCount = 0;
   public model: string | undefined;
 
   public constructor(
@@ -121,7 +130,17 @@ export class CodexProtocol {
     const result = threadResult.parse(
       await this.request("thread/start", params),
     );
-    this.model = result.model;
+    this.model =
+      result.model ??
+      (typeof params.model === "string" ? params.model : undefined);
+    if (typeof params.developerInstructions === "string")
+      this.options.onEvent?.({
+        type: "thread/instructions",
+        instructions: this.redact(params.developerInstructions).slice(
+          0,
+          evidenceLimits.instructions,
+        ),
+      });
     return result.thread.id;
   }
 
@@ -249,7 +268,13 @@ export class CodexProtocol {
           tokenUsage: z.object({ total: z.record(z.string(), z.number()) }),
         })
         .parse(message.params);
-      this.options.onEvent?.({ type: message.method, total: tokenUsage.total });
+      this.options.onEvent?.({
+        type: message.method,
+        model: this.model,
+        previous: this.previousUsage,
+        total: tokenUsage.total,
+      });
+      this.previousUsage = tokenUsage.total;
     }
     if (message.method && message.id !== undefined) {
       if (message.method === "item/tool/call") {
@@ -260,13 +285,42 @@ export class CodexProtocol {
             ? z.object({ path: z.string() }).safeParse(params.arguments).data
                 ?.path
             : undefined;
+        const inspect =
+          isInspectionTool(params.tool) &&
+          this.inspectionCount++ < evidenceLimits.calls;
+        const toolCallId = this.redact(
+          params.callId ?? String(message.id),
+        ).slice(0, 256);
         this.options.onEvent?.({
           type: message.method,
           tool: params.tool,
-          path,
+          path: path && this.redact(path),
+          ...(inspect
+            ? {
+                toolCallId,
+                detail: this.redact(
+                  JSON.stringify({
+                    tool: params.tool,
+                    arguments: params.arguments,
+                  }),
+                ).slice(0, evidenceLimits.detail),
+              }
+            : {}),
         });
         const reply = (success: boolean, text: string) => {
           if (this.closing) return;
+          if (success && inspect && this.evidenceRemaining) {
+            const content = this.redact(text).slice(
+              0,
+              Math.min(this.evidenceRemaining, evidenceLimits.result),
+            );
+            this.evidenceRemaining -= content.length;
+            this.options.onEvent?.({
+              type: "item/tool/result",
+              toolCallId,
+              content,
+            });
+          }
           this.send({
             id: message.id,
             result: { success, contentItems: [{ type: "inputText", text }] },

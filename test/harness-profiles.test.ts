@@ -292,11 +292,14 @@ it("rejects ambiguous registrations and keeps deployment settings outside profil
       ]),
     ).toThrow("reserved");
   }
+  expect(loadConfig({ REVIEWPHIN_RIPGREP_PATH: "custom-rg" }).ripgrepPath).toBe(
+    "custom-rg",
+  );
   expect(
     loadConfig({ COPILOT_CLI_PATH: "path", UNRELATED: "private" })
       .harnessSettings,
   ).toEqual({
     copilot: { COPILOT_CLI_PATH: "path" },
-    codex: { CODEX_CLI_PATH: "codex", REVIEWPHIN_RIPGREP_PATH: "rg" },
+    codex: { CODEX_CLI_PATH: "codex" },
   });
 });

@@ -9,16 +9,13 @@ import type {
   HarnessSessionInput,
   AvailableModel,
 } from "../adapter.js";
-import { repositoryTools } from "../host-tools/repository.js";
 import { CodexProtocol } from "./app-server-client.js";
-import { prepareCodexAttachments } from "./attachments.js";
-import { loadCodexCustomizations } from "./customizations.js";
-import { codexDefinition } from "./definition.js";
+import type { HarnessEvidence } from "../run-log.js";
+import { codexDefinition, summarizeAttemptUsage } from "./definition.js";
 
 interface Options {
   command: string;
   home?: string | undefined;
-  ripgrep: string;
   args?: string[];
 }
 
@@ -92,13 +89,11 @@ async function connect(
 ) {
   signal.throwIfAborted();
   const cwd = await mkdtemp(join(tmpdir(), "reviewphin-codex-"));
-  const controller = new AbortController();
   let server: CodexProtocol | undefined;
   let cleanup: Promise<void> | undefined;
   function close() {
     return (cleanup ??= (async () => {
       signal.removeEventListener("abort", cancel);
-      controller.abort();
       try {
         await server?.close();
       } finally {
@@ -111,17 +106,7 @@ async function connect(
   }
   try {
     signal.throwIfAborted();
-    const tools = input
-      ? [
-          ...input.hostTools,
-          ...repositoryTools(
-            input.spec.workingDirectory,
-            input.enabledToolIds,
-            options.ripgrep,
-            controller.signal,
-          ),
-        ]
-      : [];
+    const tools = input?.hostTools ?? [];
     server = new CodexProtocol({
       command: options.command,
       args:
@@ -157,6 +142,26 @@ async function connect(
 export function createCodexHarness(options: Options): HarnessAdapter {
   return {
     ...codexDefinition,
+    summarizeAttemptUsage,
+    summarizeEvidence(events) {
+      const evidence: HarnessEvidence = { calls: [], results: [] };
+      for (const {
+        type,
+        instructions,
+        toolCallId,
+        detail,
+        content,
+      } of events) {
+        if (type === "thread/instructions" && typeof instructions === "string")
+          evidence.instructions = instructions;
+        if (typeof toolCallId !== "string") continue;
+        if (type === "item/tool/call" && typeof detail === "string")
+          evidence.calls.push({ type, toolCallId, detail });
+        if (type === "item/tool/result" && typeof content === "string")
+          evidence.results.push({ toolCallId, content });
+      }
+      return evidence;
+    },
     async listModels({ signal, authToken }) {
       const { server, close } = await connect(options, signal, authToken);
       try {
@@ -167,16 +172,7 @@ export function createCodexHarness(options: Options): HarnessAdapter {
     },
     async openSession(input) {
       const { spec, customizations, signal } = input;
-      const instructions = spec.workingDirectory
-        ? await loadCodexCustomizations(
-            spec.workingDirectory,
-            customizations?.instructions ?? "",
-            () =>
-              input.logger.warn(
-                "Codex repository instructions truncated at 64 KiB",
-              ),
-          )
-        : "";
+      const instructions = customizations?.instructions;
       const { server, tools, close } = await connect(
         options,
         signal,
@@ -219,7 +215,9 @@ export function createCodexHarness(options: Options): HarnessAdapter {
           async getVisionSupport(requested) {
             const model = requested ?? server.model;
             if (!model) return null;
-            const info = (await listModels(server)).find((m) => m.id === model);
+            const info = (await listModels(server).catch(() => [])).find(
+              (m) => m.id === model,
+            );
             return info
               ? {
                   model,
@@ -229,21 +227,19 @@ export function createCodexHarness(options: Options): HarnessAdapter {
               : null;
           },
           async send({ prompt, attachments, deadlineAt }) {
-            const { images, text } = await prepareCodexAttachments(
-              attachments,
-              spec.workingDirectory,
-            );
-            const content = await server.turn(
-              sessionKey,
-              text ? prompt + "\n\n" + text : prompt,
-              {
-                images,
-                deadlineAt,
-                ...(spec.reasoningEffort
-                  ? { effort: spec.reasoningEffort }
-                  : {}),
-              },
-            );
+            const images = (attachments ?? []).map((item) => {
+              if (
+                item.type !== "blob" ||
+                !item.mimeType.toLowerCase().startsWith("image/")
+              )
+                throw new Error("Expected a prepared image blob");
+              return "data:" + item.mimeType + ";base64," + item.data;
+            });
+            const content = await server.turn(sessionKey, prompt, {
+              images,
+              deadlineAt,
+              ...(spec.reasoningEffort ? { effort: spec.reasoningEffort } : {}),
+            });
             return { content, messageId: randomUUID(), requestId: null };
           },
         };

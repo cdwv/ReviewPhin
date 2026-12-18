@@ -1,12 +1,12 @@
 import { z } from "zod";
 import type { HarnessRegistration, HarnessAdapter } from "../adapter.js";
 import type { HarnessMetricsInput } from "../run-metrics.js";
-import type { HarnessRunMetricsSummary } from "../types.js";
+import type { AttemptModelUsage } from "../run-log.js";
+import type { HarnessEvent, HarnessRunMetricsSummary } from "../types.js";
 
 const environment = z.object({
   CODEX_CLI_PATH: z.string().min(1).default("codex"),
   CODEX_HOME: z.string().min(1).optional(),
-  REVIEWPHIN_RIPGREP_PATH: z.string().min(1).default("rg"),
 });
 
 export const codexDefinition = {
@@ -21,7 +21,18 @@ export const codexDefinition = {
   profile: { schema: z.strictObject({}) },
   capabilities: {
     nativeSubagents: false,
-    repositoryTools: ["view", "glob", "rg"],
+    inlineAttachments: {
+      maxBytes: 10_000_000,
+      maxTotalBytes: 20_000_000,
+      imageTypes: ["image/png", "image/jpeg", "image/gif", "image/webp"],
+    },
+    repositoryTools: {
+      view: "host",
+      glob: "host",
+      rg: "host",
+      skill: "unsupported",
+    },
+    repositoryInstructions: "inline",
   },
   environment,
   summarizeMetrics,
@@ -31,7 +42,6 @@ export const codexDefinition = {
     return createCodexHarness({
       command: config.CODEX_CLI_PATH,
       home: config.CODEX_HOME,
-      ripgrep: config.REVIEWPHIN_RIPGREP_PATH,
     });
   },
 } as const satisfies HarnessRegistration;
@@ -44,6 +54,34 @@ const usage = z.object({
   cacheWriteInputTokens: count,
   reasoningOutputTokens: count,
 });
+
+// A single attempt can span multiple model calls. Subtract the snapshot
+// immediately before the attempt from its final cumulative thread total.
+export function summarizeAttemptUsage(
+  events: HarnessEvent[],
+): AttemptModelUsage[] {
+  const snapshots = events.filter(
+    (event) => event.type === "thread/tokenUsage/updated",
+  );
+  const last = snapshots.at(-1);
+  if (!last || typeof last.model !== "string") return [];
+  const start = usage.parse(snapshots[0]?.previous ?? {});
+  const end = usage.parse(last.total ?? {});
+  return [
+    {
+      model: last.model,
+      inputTokens: Math.max(0, end.inputTokens - start.inputTokens),
+      outputTokens: Math.max(0, end.outputTokens - start.outputTokens),
+      reasoningTokens: Math.max(
+        0,
+        end.reasoningOutputTokens - start.reasoningOutputTokens,
+      ),
+      durationMs: null,
+      usageUnit: null,
+      usageAmount: null,
+    },
+  ];
+}
 
 function summarizeMetrics({
   prompt,

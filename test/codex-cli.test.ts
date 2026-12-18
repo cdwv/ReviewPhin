@@ -56,7 +56,7 @@ it.runIf(process.env.REVIEWPHIN_CODEX_TESTS === "1")(
         join(home, "config.toml"),
         'model_provider="fixture"\n[model_providers.fixture]\nname="Offline"\nbase_url="http://127.0.0.1:1/v1"\nwire_api="responses"\n',
       );
-      const harness = createCodexHarness({ command, home, ripgrep: "rg" });
+      const harness = createCodexHarness({ command, home });
       const models = await harness.listModels({
         signal: AbortSignal.timeout(15000),
         authToken: null,

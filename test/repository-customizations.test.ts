@@ -63,6 +63,18 @@ describe("repository customizations", () => {
       "Shared rules",
     );
   });
+  it("rejects links above shared instruction files", async () => {
+    const root = await fixture();
+    const outside = await fixture();
+    await symlink(outside, join(root, ".github"), "junction");
+    await expect(
+      loadRepositoryCustomizations(root, {
+        delivery: "inline",
+        advertiseSkills: true,
+        onTruncated: () => undefined,
+      }),
+    ).rejects.toThrow("Symbolic links");
+  });
   it("leaves skill discovery to Copilot even when the directory is empty", async () => {
     const root = await fixture();
     const result = await loadRepositoryCustomizations(root);

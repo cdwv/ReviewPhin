@@ -79,7 +79,13 @@ export const copilotDefinition = {
   profile: copilotProfile,
   capabilities: {
     nativeSubagents: true,
-    repositoryTools: ["glob", "rg", "view", "skill"],
+    repositoryTools: {
+      view: "native",
+      glob: "native",
+      rg: "native",
+      skill: "native",
+    },
+    repositoryInstructions: "native",
   },
   environment,
   async create(settings): Promise<HarnessAdapter> {

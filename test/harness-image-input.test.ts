@@ -27,6 +27,24 @@ describe("prepareImageAttachmentsForModel", () => {
     });
   });
 
+  it("uses only the remaining inline budget after text and earlier images", async () => {
+    const image = {
+      type: "blob" as const,
+      mimeType: "image/png",
+      data: "AQID",
+    };
+    const result = await prepareImageAttachmentsForModel(
+      [image, image],
+      {
+        supported_media_types: ["image/png"],
+        max_prompt_images: 3,
+        max_prompt_image_size: 5,
+      },
+      5,
+    );
+    expect(result.attachments).toEqual([image]);
+    expect(result.omitted).toEqual([image]);
+  });
   it("resizes an oversized PNG below the model byte limit", async () => {
     const width = 1_024;
     const height = 1_024;

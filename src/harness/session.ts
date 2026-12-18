@@ -1,3 +1,4 @@
+import { prepareInlineAttachments } from "./inline-attachments.js";
 import { join } from "node:path";
 
 import type { Logger } from "pino";
@@ -51,6 +52,7 @@ interface HarnessSessionRuntimeOptions {
   runLogDir: string;
   timeoutMs: number;
   maxPromptMemoryChars: number;
+  ripgrepPath?: string | undefined;
   adapters: readonly HarnessAdapter[];
 }
 
@@ -59,6 +61,7 @@ export class HarnessSessionRuntime {
   private readonly runLogDir: string;
   private readonly timeoutMs: number;
   private readonly maxPromptMemoryChars: number;
+  private readonly ripgrepPath: string;
   private readonly adapters: readonly HarnessAdapter[];
   private readonly memoryConsolidator: ProjectMemoryConsolidator;
 
@@ -68,6 +71,7 @@ export class HarnessSessionRuntime {
     this.timeoutMs = options.timeoutMs;
     this.maxPromptMemoryChars = options.maxPromptMemoryChars;
     this.adapters = options.adapters;
+    this.ripgrepPath = options.ripgrepPath ?? "rg";
     this.memoryConsolidator = new ProjectMemoryConsolidator({
       runSession: async (spec) => this.run(spec),
     });
@@ -115,16 +119,25 @@ export class HarnessSessionRuntime {
 
     const memoryService = this.resolveMemoryService(spec);
 
+    const toolLifetime = new AbortController();
     let caughtError: unknown = null;
     let harnessSessionKey: string | null = null;
 
     try {
       const customizations = await loadRepositoryCustomizations(
         spec.workingDirectory,
+        {
+          delivery: adapter.capabilities.repositoryInstructions,
+          onTruncated: () =>
+            this.logger.warn("Repository instructions truncated at 64 KiB"),
+          advertiseSkills:
+            spec.tools.includes("view") &&
+            repositoryTools.view !== "unsupported",
+        },
       );
       const skillDirectories = customizations?.skillDirectories ?? [];
       const hasSkills =
-        skillDirectories.length > 0 && repositoryTools.includes("skill");
+        skillDirectories.length > 0 && repositoryTools.skill === "native";
       if (customizations) {
         runLog.setRepositoryCustomizations(customizations);
         this.logger.info(
@@ -139,6 +152,9 @@ export class HarnessSessionRuntime {
         hasSkills ? [...spec.tools, "skill"] : spec.tools,
         {
           repositoryTools,
+          workingDirectory: spec.workingDirectory,
+          ripgrepPath: this.ripgrepPath,
+          signal: toolLifetime.signal,
           memoryService,
           gitReadonly: spec.gitReadonly,
         },
@@ -176,6 +192,7 @@ export class HarnessSessionRuntime {
       try {
         return await this.sendPrompt(session, spec, adapter, runLog);
       } finally {
+        toolLifetime.abort();
         await this.closeSession(session, redact);
       }
     } catch (error) {
@@ -183,6 +200,7 @@ export class HarnessSessionRuntime {
       runLog.setError(caughtError);
       throw caughtError;
     } finally {
+      toolLifetime.abort();
       if (harnessSessionKey && spec.logging?.onMetrics) {
         try {
           await spec.logging.onMetrics(
@@ -205,9 +223,17 @@ export class HarnessSessionRuntime {
       }
       if (adapter.summarizeEvidence) {
         try {
-          runLog.setEvidence(
-            adapter.summarizeEvidence(runLog.metricsInput.events),
+          const evidence = adapter.summarizeEvidence(
+            runLog.metricsInput.events,
           );
+          if (roles.length)
+            evidence.instructions = [
+              ...roles.map((r) => r.prompt),
+              evidence.instructions,
+            ]
+              .filter(Boolean)
+              .join("\n\n");
+          runLog.setEvidence(evidence);
         } catch (err) {
           this.logger.warn({ err }, "Could not summarize harness evidence");
         }
@@ -229,11 +255,7 @@ export class HarnessSessionRuntime {
     runLog: HarnessRunLog,
   ): Promise<HarnessRunResult<TParsed>> {
     const { events } = runLog.metricsInput;
-    const preparedInput = await this.preparePromptInput(
-      session,
-      spec,
-      adapter.displayName,
-    );
+    const preparedInput = await this.preparePromptInput(session, spec, adapter);
     const timeoutMs = spec.timeoutMs ?? this.timeoutMs;
     const deadline = spec.overallTimeoutMs
       ? Date.now() + spec.overallTimeoutMs
@@ -325,7 +347,7 @@ export class HarnessSessionRuntime {
   private async preparePromptInput(
     session: HarnessSession,
     spec: HarnessRunSpec,
-    displayName: string,
+    adapter: HarnessAdapter,
   ): Promise<{
     prompt: string;
     attachments: HarnessRunSpec["attachments"];
@@ -337,8 +359,26 @@ export class HarnessSessionRuntime {
       };
     }
 
+    const {
+      displayName,
+      capabilities: { inlineAttachments },
+    } = adapter;
+    let remainingBytes = Infinity;
+    if (inlineAttachments) {
+      const { images, text, remaining } = await prepareInlineAttachments(
+        spec.attachments,
+        spec.workingDirectory,
+        inlineAttachments,
+      );
+      remainingBytes = remaining;
+      spec = {
+        ...spec,
+        prompt: text ? spec.prompt + "\n\n" + text : spec.prompt,
+        attachments: images,
+      };
+    }
     if (
-      !spec.attachments.some((attachment) =>
+      !spec.attachments?.some((attachment) =>
         attachmentRequiresVision(attachment),
       )
     ) {
@@ -357,9 +397,8 @@ export class HarnessSessionRuntime {
       SETUP_TIMEOUT_MS,
       () => session.getVisionSupport(spec.model),
     );
-    if (!vision) return { prompt: spec.prompt, attachments: spec.attachments };
-    const selectedModelId = vision.model;
-    if (!vision.supported) {
+    const selectedModelId = vision?.model ?? spec.model ?? displayName;
+    if (vision && !vision.supported) {
       return this.omitVisionAttachments(spec, omittedImageAttachments, {
         model: selectedModelId,
         promptReason: `The selected model "${selectedModelId}" does not support vision in ${vision.source}.`,
@@ -367,7 +406,21 @@ export class HarnessSessionRuntime {
       });
     }
 
-    const visionLimits = vision.limits;
+    const advertised = vision?.limits;
+    const visionLimits = inlineAttachments
+      ? {
+          supported_media_types: inlineAttachments.imageTypes.filter(
+            (type) =>
+              !advertised?.supported_media_types.length ||
+              advertised.supported_media_types.includes(type),
+          ),
+          max_prompt_images: advertised?.max_prompt_images ?? Infinity,
+          max_prompt_image_size: Math.min(
+            inlineAttachments.maxBytes,
+            advertised?.max_prompt_image_size ?? Infinity,
+          ),
+        }
+      : advertised;
     if (!visionLimits) {
       return {
         prompt: spec.prompt,
@@ -375,9 +428,18 @@ export class HarnessSessionRuntime {
       };
     }
 
+    if (inlineAttachments && !visionLimits.supported_media_types.length) {
+      return this.omitVisionAttachments(spec, omittedImageAttachments, {
+        model: selectedModelId,
+        promptReason:
+          "The model and harness have no supported image format in common.",
+        logMessage: "No compatible image format available",
+      });
+    }
     const prepared = await prepareImageAttachmentsForModel(
       spec.attachments,
       visionLimits,
+      remainingBytes,
     );
     if (prepared.processed.length > 0) {
       this.logger.info(

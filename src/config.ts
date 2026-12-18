@@ -56,6 +56,7 @@ const envSchema = z.object({
   REVIEWPHIN_DEFAULT_HARNESS: z
     .enum(defaultHarnessCatalog.adapters.map((adapter) => adapter.id))
     .default(defaultHarnessCatalog.defaultHarness),
+  REVIEWPHIN_RIPGREP_PATH: z.string().min(1).default("rg"),
   REVIEWPHIN_HARNESS_TIMEOUT_MS: z.coerce
     .number()
     .int()
@@ -97,6 +98,7 @@ export interface AppConfig {
   jobRunnerEnabled: boolean;
   defaultHarness: string;
   harnessTimeoutMs: number;
+  ripgrepPath?: string;
   memoryEnabled: boolean;
   maxPromptMemoryChars: number;
   harnessSettings?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -122,6 +124,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     REVIEWPHIN_JOB_LEASE_MS: env.REVIEWPHIN_JOB_LEASE_MS,
     REVIEWPHIN_JOB_RUNNER_ENABLED:
       env.REVIEWPHIN_JOB_RUNNER_ENABLED?.toLowerCase(),
+    REVIEWPHIN_RIPGREP_PATH: env.REVIEWPHIN_RIPGREP_PATH,
     REVIEWPHIN_DEFAULT_HARNESS: env.REVIEWPHIN_DEFAULT_HARNESS,
     REVIEWPHIN_HARNESS_TIMEOUT_MS:
       env.REVIEWPHIN_HARNESS_TIMEOUT_MS ?? env.COPILOT_TIMEOUT_MS,
@@ -151,6 +154,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxQueuedJobAgeMs: parsedEnv.REVIEWPHIN_MAX_QUEUED_JOB_AGE_MS,
     jobLeaseMs: parsedEnv.REVIEWPHIN_JOB_LEASE_MS,
     jobRunnerEnabled: parsedEnv.REVIEWPHIN_JOB_RUNNER_ENABLED === "true",
+    ripgrepPath: parsedEnv.REVIEWPHIN_RIPGREP_PATH,
     defaultHarness: parsedEnv.REVIEWPHIN_DEFAULT_HARNESS,
     harnessTimeoutMs: parsedEnv.REVIEWPHIN_HARNESS_TIMEOUT_MS,
     memoryEnabled: parsedEnv.REVIEWPHIN_MEMORY_ENABLED === "true",

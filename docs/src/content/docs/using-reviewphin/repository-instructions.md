@@ -4,8 +4,8 @@ description: Give ReviewPhin committed review guidance alongside shared reposito
 ---
 
 Commit a `.reviewphin` directory to give ReviewPhin its own review instructions
-and skills. This works with GitLab and GitHub, using Copilot subscription models
-or a custom model endpoint.
+and skills. This works with GitLab and GitHub through the Copilot and Codex
+harnesses.
 
 ```text
 .reviewphin/
@@ -99,11 +99,17 @@ all instructions are present in the request.
 
 ## Loading and troubleshooting
 
-ReviewPhin reads `.reviewphin/AGENTS.md` from the local workspace and passes the
-instruction and skills directories to Copilot. Copilot discovers the modular
-rules and skills. Before registering the directories, ReviewPhin checks their
-file metadata and rejects symbolic links and special files, including links in
-nested skill directories. Keep customization files inside the workspace.
+ReviewPhin reads `.reviewphin/AGENTS.md` from the local workspace. It checks the
+customization directory for symbolic links and special files, including links
+in nested skill directories. Keep customization files inside the workspace.
+
+Copilot discovers modular rules and skills through its native directory loader.
+Codex receives up to 64 KiB of combined guidance. ReviewPhin includes the main
+instruction file first, then the root `AGENTS.md`, `.github/copilot-instructions.md`
+and modular rules from `.github/instructions` and `.reviewphin`. Codex sees the
+`applyTo` scope alongside each rule. When the `view` tool is available, ReviewPhin
+also includes skill descriptions from `SKILL.md` frontmatter so Codex can read
+relevant skills on demand.
 
 The main `.reviewphin/AGENTS.md` has a 256 KiB limit, checked before reading it.
 This limit does not apply to skill reference assets. An unsupported link, special
@@ -111,10 +117,10 @@ file, or oversized main instruction file fails session creation with an error.
 Skill reference assets retain their original bytes. How a skill can use an asset
 depends on the available model and tools.
 
-Run logs include a `repositoryCustomizations` record with the configured native
+Run logs include a `repositoryCustomizations` record with the discovered
 directories. This does not prove that Copilot loaded every file or that the model
-followed each rule or activated every skill. Normal application logs do not print
-the instruction contents.
+followed each rule or activated every skill. Codex session logs can include instruction text and excerpts of tool
+results for benchmark analysis. Treat these logs as repository data.
 
 A missing `.reviewphin` directory leaves existing behavior unchanged. For local
 verification, add an easily observable instruction, such as a distinctive review

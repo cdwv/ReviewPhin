@@ -42,7 +42,6 @@ function adapter() {
   return createCodexHarness({
     command: process.execPath,
     args: [fixture],
-    ripgrep: "rg",
     home,
   });
 }
@@ -166,7 +165,26 @@ describe("Codex harness", () => {
     const record = JSON.parse(
       await readFile(join(home, "codex", "retry", "session.json"), "utf8"),
     ) as HarnessRunLogRecord;
-    expect(record.structuredOutputAttempts).toHaveLength(2);
+    expect(
+      record.structuredOutputAttempts.map((a) => a.modelUsage),
+    ).toMatchObject([
+      [
+        {
+          model: "fixture",
+          inputTokens: 20,
+          outputTokens: 3,
+          reasoningTokens: 1,
+        },
+      ],
+      [
+        {
+          model: "fixture",
+          inputTokens: 20,
+          outputTokens: 3,
+          reasoningTokens: 0,
+        },
+      ],
+    ]);
     const replay = summarizeHarnessSession(record, registeredHarnesses);
     expect(replay).toMatchObject({
       harness: "openai.codex",
@@ -182,6 +200,50 @@ describe("Codex harness", () => {
       },
     });
     expect(onMetrics).toHaveBeenCalledWith(replay);
+  });
+  it("supplies shared instructions even without a dedicated directory", async () => {
+    await writeFile(join(home, "AGENTS.md"), "root guidance");
+    const result = await runtime.run({
+      modelConfig,
+      tools: ["view"],
+      subagents: [],
+      workingDirectory: home,
+      prompt: "instructions",
+    });
+    expect(result.response?.content).toContain("root guidance");
+  });
+  it("records linked inspection evidence without credentials", async () => {
+    await writeFile(join(home, "AGENTS.md"), "root guidance token=private");
+    await writeFile(join(home, "file.ts"), "reviewed text fixture-key");
+    await runtime.run({
+      modelConfig: { ...modelConfig, authToken: "fixture-key" },
+      tools: ["view"],
+      subagents: [],
+      workingDirectory: home,
+      prompt: "tool",
+      logging: {
+        interactionRunId: "run",
+        interactionJobId: null,
+        tenantId: null,
+        pathSegments: ["evidence"],
+      },
+    });
+    const log = JSON.parse(
+      await readFile(join(home, "codex", "evidence", "session.json"), "utf8"),
+    ) as HarnessRunLogRecord;
+    expect(log.evidence).toMatchObject({
+      instructions: expect.stringContaining("root guidance"),
+      calls: [
+        { toolCallId: "view-1", detail: expect.stringContaining("file.ts") },
+      ],
+      results: [
+        {
+          toolCallId: "view-1",
+          content: expect.stringContaining("reviewed text"),
+        },
+      ],
+    });
+    expect(JSON.stringify(log.evidence)).not.toMatch(/private|fixture-key/);
   });
   it("keeps repository instructions within 64 KiB", async () => {
     await mkdir(join(home, ".reviewphin"));
@@ -218,6 +280,22 @@ describe("Codex harness", () => {
     });
     expect(result.response?.content).toContain("context text");
     expect(result.response?.content).toContain("data:image/png;base64,AQID");
+  });
+  it("converts inline workspace images even for an unknown model", async () => {
+    await writeFile(
+      join(home, "diagram.svg"),
+      '<svg width="80" height="80" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="80"/></svg>',
+    );
+    const result = await runtime.run({
+      prompt: "attachments",
+      workingDirectory: home,
+      model: "unlisted",
+      modelConfig,
+      tools: [],
+      subagents: [],
+      attachments: [{ type: "file", path: "diagram.svg" }],
+    });
+    expect(result.response?.content).toContain("data:image/webp;base64,");
   });
   it("searches the workspace using regular expressions", async () => {
     const root = await mkdtemp(join(tmpdir(), "reviewphin-search-"));
@@ -268,6 +346,14 @@ describe("Codex harness", () => {
       expect(result.response?.content).toContain("Inspect security");
       expect(result.response?.content).toContain("Narrow guidance");
       expect(result.response?.content).not.toContain("Skill body");
+      const withoutView = await runtime.run({
+        prompt: "instructions",
+        workingDirectory: root,
+        modelConfig,
+        tools: [],
+        subagents: [],
+      });
+      expect(withoutView.response?.content).not.toContain("Inspect security");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

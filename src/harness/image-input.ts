@@ -32,12 +32,13 @@ export interface PreparedImageAttachments {
 export async function prepareImageAttachmentsForModel(
   attachments: HarnessRunAttachments,
   limits: VisionLimits,
+  remainingBytes = Infinity,
 ): Promise<PreparedImageAttachments> {
   const prepared: HarnessRunAttachments = [];
   const omitted: HarnessRunAttachment[] = [];
   const processed: PreparedImageAttachmentDetail[] = [];
   const maxImages = normalizeLimit(limits.max_prompt_images);
-  const maxImageBytes = normalizeLimit(limits.max_prompt_image_size);
+  const perImage = normalizeLimit(limits.max_prompt_image_size) ?? Infinity;
   const supportedMimeTypes = new Set(
     limits.supported_media_types.map((mimeType) => mimeType.toLowerCase()),
   );
@@ -60,6 +61,7 @@ export async function prepareImageAttachmentsForModel(
       continue;
     }
 
+    const maxImageBytes = normalizeLimit(Math.min(perImage, remainingBytes));
     const originalMimeType = attachment.mimeType.toLowerCase();
     const originalData = Buffer.from(attachment.data, "base64");
     const mimeTypeSupported =
@@ -68,6 +70,7 @@ export async function prepareImageAttachmentsForModel(
       maxImageBytes === null || originalData.byteLength <= maxImageBytes;
 
     if (mimeTypeSupported && sizeSupported) {
+      remainingBytes -= originalData.byteLength;
       prepared.push(attachment);
       continue;
     }
@@ -86,6 +89,7 @@ export async function prepareImageAttachmentsForModel(
       });
       prepared.push(transformed.attachment);
       processed.push(transformed.detail);
+      remainingBytes -= transformed.detail.processedBytes;
     } catch {
       omitted.push(attachment);
     }

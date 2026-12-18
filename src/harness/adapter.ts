@@ -1,3 +1,4 @@
+import type { InlineAttachmentLimits } from "./inline-attachments.js";
 import type { Logger } from "pino";
 import type { ZodObject } from "zod";
 
@@ -47,7 +48,14 @@ export interface HarnessDefinition {
   readonly profile: HarnessProfile;
   readonly capabilities: {
     nativeSubagents: boolean;
-    repositoryTools: readonly RepositoryToolId[];
+    inlineAttachments?: InlineAttachmentLimits;
+    repositoryTools: Readonly<
+      Record<
+        Exclude<RepositoryToolId, "skill">,
+        "native" | "host" | "unsupported"
+      > & { skill: "native" | "unsupported" }
+    >;
+    repositoryInstructions: "native" | "inline";
   };
 }
 

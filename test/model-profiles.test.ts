@@ -367,7 +367,13 @@ describe("effective harness", () => {
     profile: { schema: z.strictObject({}) },
     capabilities: {
       nativeSubagents: false,
-      repositoryTools: [],
+      repositoryTools: {
+        view: "unsupported",
+        glob: "unsupported",
+        rg: "unsupported",
+        skill: "unsupported",
+      },
+      repositoryInstructions: "native",
       providerBaseUrl: false,
       providerTypes: [],
       wireApis: [],

@@ -10,7 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { repositoryTools } from "../src/harness/host-tools/repository.js";
-import { prepareCodexAttachments } from "../src/harness/codex/attachments.js";
+import { prepareInlineAttachments } from "../src/harness/inline-attachments.js";
+import { codexDefinition } from "../src/harness/codex/definition.js";
 import { readWorkspaceFile } from "../src/harness/host-tools/workspace.js";
 
 describe("Codex workspace read", () => {
@@ -81,7 +82,13 @@ it("keeps caller patterns, links and attachments inside the workspace and out of
     ]) {
       await expect(readWorkspaceFile(root, path)).rejects.toThrow();
       expect(
-        (await prepareCodexAttachments([{ type: "file", path }], root)).text,
+        (
+          await prepareInlineAttachments(
+            [{ type: "file", path }],
+            root,
+            codexDefinition.capabilities.inlineAttachments,
+          )
+        ).text,
       ).toContain("could not be read safely");
     }
     await writeFile(join(root, "reviewphin-nonexistent-rg.exe"), "untrusted");
